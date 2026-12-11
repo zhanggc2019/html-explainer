@@ -196,7 +196,7 @@
 - **引擎**：hyperframes · **CSS 动画数**：0
 - **时长档**：3–30s · **画幅**：16:9
 - **适合**：How-to flow；Decision branching；Process diagram
-- ⚠️ 该模板为多 composition + GSAP 结构，**无现成风格规范** —— 复刻前先读 `source/index.html` 与 `compositions/*.html` 提取视觉 DNA。
+- 原模板采用多 composition 的 GSAP 结构。本条提供风格方向，可用项目内的 `frames/_template.html` 表达；需要更具体的版式时选择条目更完整的近邻风格。
 
 ### 🔷 `frame-electric-studio` — 电光工作室分屏帧
 
@@ -227,7 +227,7 @@
 - **时长档**：3–30s · **画幅**：16:9
 - **适合**：Promo headline；Bold statement；Punchy intro
 - **源码色值线索**：#0a0a0f
-- ⚠️ 该模板为多 composition + GSAP 结构，**无现成风格规范** —— 复刻前先读 `source/index.html` 与 `compositions/*.html` 提取视觉 DNA。
+- 原模板采用多 composition 的 GSAP 结构。本条提供风格方向，可用项目内的 `frames/_template.html` 表达；需要更具体的版式时选择条目更完整的近邻风格。
 
 ### 🎞️ `frame-light-leak-cinema` — 胶片漏光电影帧
 
@@ -263,7 +263,7 @@
 - **时长档**：3–30s · **画幅**：16:9
 - **适合**：News-style stat reveal；Line chart over time；Editorial data point
 - **源码色值线索**：#faf9f6
-- ⚠️ 该模板为多 composition + GSAP 结构，**无现成风格规范** —— 复刻前先读 `source/index.html` 与 `compositions/*.html` 提取视觉 DNA。
+- 原模板采用多 composition 的 GSAP 结构。本条提供风格方向，可用项目内的 `frames/_template.html` 表达；需要更具体的版式时选择条目更完整的近邻风格。
 
 ### 📊 `frame-pentagram-stat` — 瑞士网格数据帧
 
@@ -285,7 +285,7 @@
 - **时长档**：3–30s · **画幅**：16:9
 - **适合**：Playful social ad；Casual intro；Fun product
 - **源码色值线索**：#0057FF
-- ⚠️ 该模板为多 composition + GSAP 结构，**无现成风格规范** —— 复刻前先读 `source/index.html` 与 `compositions/*.html` 提取视觉 DNA。
+- 原模板采用多 composition 的 GSAP 结构。本条提供风格方向，可用项目内的 `frames/_template.html` 表达；需要更具体的版式时选择条目更完整的近邻风格。
 
 ###  `frame-product-promo` — Product Promo
 
@@ -294,7 +294,7 @@
 - **时长档**：3–30s · **画幅**：16:9
 - **适合**：Product showcase；Multi-feature reel；Hero promo
 - **源码色值线索**：#0a0a0f
-- ⚠️ 该模板为多 composition + GSAP 结构，**无现成风格规范** —— 复刻前先读 `source/index.html` 与 `compositions/*.html` 提取视觉 DNA。
+- 原模板采用多 composition 的 GSAP 结构。本条提供风格方向，可用项目内的 `frames/_template.html` 表达；需要更具体的版式时选择条目更完整的近邻风格。
 
 ###  `frame-product-promo-30s` — Product Promo · 30s
 
@@ -302,7 +302,7 @@
 - **引擎**：hyperframes · **CSS 动画数**：0
 - **时长档**：25–35s · **画幅**：16:9
 - **适合**：30-second product promo；B2B SaaS launch；Multi-feature reel with sound
-- ⚠️ 该模板为多 composition + GSAP 结构，**无现成风格规范** —— 复刻前先读 `source/index.html` 与 `compositions/*.html` 提取视觉 DNA。
+- 原模板采用多 composition 的 GSAP 结构。本条提供风格方向，可用项目内的 `frames/_template.html` 表达；需要更具体的版式时选择条目更完整的近邻风格。
 
 ###  `frame-swiss-grid` — Swiss Grid
 
@@ -311,7 +311,7 @@
 - **时长档**：3–30s · **画幅**：16:9
 - **适合**：Corporate slide；Minimal report card；Typography-led title
 - **源码色值线索**：#f2f2f2
-- ⚠️ 该模板为多 composition + GSAP 结构，**无现成风格规范** —— 复刻前先读 `source/index.html` 与 `compositions/*.html` 提取视觉 DNA。
+- 原模板采用多 composition 的 GSAP 结构。本条提供风格方向，可用项目内的 `frames/_template.html` 表达；需要更具体的版式时选择条目更完整的近邻风格。
 
 ### 🌿 `frame-takram-organic` — 东方柔和有机帧
 
@@ -333,7 +333,7 @@
 - **时长档**：3–30s · **画幅**：9:16
 - **适合**：Portrait social；Bold statement card；Red-accent promo
 - **源码色值线索**：#1a1a1a #cc0000
-- ⚠️ 该模板为多 composition + GSAP 结构，**无现成风格规范** —— 复刻前先读 `source/index.html` 与 `compositions/*.html` 提取视觉 DNA。
+- 原模板采用多 composition 的 GSAP 结构。本条提供风格方向，可用项目内的 `frames/_template.html` 表达；需要更具体的版式时选择条目更完整的近邻风格。
 
 ###  `frame-warm-grain` — Warm Grain
 
@@ -342,7 +342,7 @@
 - **时长档**：3–30s · **画幅**：16:9
 - **适合**：Product launch；Lifestyle brand；Magazine-style intro
 - **源码色值线索**：#f5f0e0
-- ⚠️ 该模板为多 composition + GSAP 结构，**无现成风格规范** —— 复刻前先读 `source/index.html` 与 `compositions/*.html` 提取视觉 DNA。
+- 原模板采用多 composition 的 GSAP 结构。本条提供风格方向，可用项目内的 `frames/_template.html` 表达；需要更具体的版式时选择条目更完整的近邻风格。
 
 ### ✨ `vfx-text-cursor` — VFX 文字光标
 

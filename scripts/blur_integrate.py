@@ -91,12 +91,14 @@ def _save(img, path, ext='png', quality=95, tries=4):
       再次覆盖就可能拿到 Permission denied（实测 24 帧里偶发 3 帧）。
       这不是逻辑错误，等几十毫秒即可 —— 但如果不重试，整帧就被判失败。
     """
+    temp = path + '.part'
     for i in range(tries):
         try:
             if ext == 'jpg':
-                img.save(path, 'JPEG', quality=quality, subsampling=0)
+                img.save(temp, 'JPEG', quality=quality, subsampling=0)
             else:
-                img.save(path, compress_level=1)
+                img.save(temp, 'PNG', compress_level=1)
+            os.replace(temp, path)
             return
         except (PermissionError, OSError):
             if i == tries - 1:
@@ -185,10 +187,10 @@ def _clean_via_temp(shutter_root):
     return time.time() - t
 
 
-def pending(project, ext='png', quality=95):
+def pending(render_dir, ext='png', quality=95):
     """列出还没积分的帧（shutter 目录还在、且成品帧还没生成）"""
-    sd = os.path.join(project, 'render', 'shutter')
-    fd = os.path.join(project, 'render', 'frames')
+    sd = os.path.join(render_dir, 'shutter')
+    fd = os.path.join(render_dir, 'frames')
     if not os.path.isdir(sd):
         return []
     jobs = []
@@ -212,8 +214,10 @@ def pending(project, ext='png', quality=95):
 
 
 def main():
+    """积分项目的正式帧或指定预览目录里的快门样本。"""
     ap = argparse.ArgumentParser(description='快门运动模糊积分器')
     ap.add_argument('--project', default='.')
+    ap.add_argument('--render-dir', help='显式指定含 shutter 和 frames 的渲染目录')
     ap.add_argument('--workers', type=int, default=max(1, min(16, (os.cpu_count() or 4) - 2)))
     ap.add_argument('--keep-shutter', action='store_true',
                     help='积分后保留 shutter 样本目录（默认清理；样本可用于复查）')
@@ -224,10 +228,10 @@ def main():
     ap.add_argument('--json', action='store_true')
     ap.add_argument('--report', action='store_true')
     a = ap.parse_args()
-    project = os.path.abspath(a.project)
-    os.makedirs(os.path.join(project, 'render', 'frames'), exist_ok=True)
+    render_dir = os.path.abspath(a.render_dir or os.path.join(a.project, 'render'))
+    os.makedirs(os.path.join(render_dir, 'frames'), exist_ok=True)
 
-    jobs = pending(project, a.ext, a.jpeg_quality)
+    jobs = pending(render_dir, a.ext, a.jpeg_quality)
     if a.report:
         n_samp = sum(len([f for f in os.listdir(d) if f.endswith('.png')]) for d, *_ in jobs)
         print(f'待积分 {len(jobs)} 帧 · 共 {n_samp} 张快门样本'
@@ -265,7 +269,7 @@ def main():
     # 删 96 个文件要 121s，而积分只要 1.6s）。所以：① 先出成品、再清理；
     # ② 全部样本都处理完时走「整体 rename 到 Temp 再删」的快路径。
     dirs = [j[0] for j in jobs]
-    shutter_root = os.path.join(project, 'render', 'shutter')
+    shutter_root = os.path.join(render_dir, 'shutter')
     all_dirs = []
     if os.path.isdir(shutter_root):
         all_dirs = [x for x in os.listdir(shutter_root) if os.path.isdir(os.path.join(shutter_root, x))]

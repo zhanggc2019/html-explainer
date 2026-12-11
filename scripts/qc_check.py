@@ -120,6 +120,7 @@ def extract_frame(ff, video, sec, out_png):
 
 
 def main() -> int:
+    """比对成片视频流、时间轴和抽帧结果。"""
     ap = argparse.ArgumentParser()
     ap.add_argument("--project", default=".")
     ap.add_argument("--samples", type=int, default=12)
@@ -163,7 +164,8 @@ def main() -> int:
         expect = lay.get("_total", {})
         report.append(f"- layout 期望：视频 {expect.get('video_duration_sec')}s / "
                       f"{expect.get('total_frames')} 帧 · 音轨 {expect.get('audio_duration_sec')}s")
-        d = abs(vdur - float(expect.get("video_duration_sec", vdur)))
+        layout_sec = float(expect.get("video_duration_sec", vdur))
+        d = abs(vdur - layout_sec)
         if d > 0.5:
             fails.append(f"成片与期望时长差 {d:.2f}s（>0.5s）—— 查帧时长口径是否用了容器时长")
         else:
@@ -171,6 +173,18 @@ def main() -> int:
 
         # ★ 帧数实测（Duration 会被音轨撑大，掩盖视频流被截断 —— 见 lessons #57）
         exp_frames = expect.get("total_frames")
+        meta_path = os.path.splitext(video)[0] + ".render.json"
+        if os.path.isfile(meta_path):
+            with open(meta_path, encoding="utf-8") as metadata:
+                effective_fps = json.load(metadata).get("fps")
+            layout_fps = expect.get("fps", pj.get("fps", 30))
+            if effective_fps and effective_fps != layout_fps and "video_duration_sec" in expect:
+                # layout 总长只保留到毫秒。沿用渲染器的场景时长与间隔重算取整。
+                order = pj.get("order") or []
+                duration = sum(float(lay[sid]["duration_sec"]) for sid in order)
+                duration += float(expect.get("gap_sec", pj.get("gap", 0))) * max(0, len(order) - 1)
+                exp_frames = max(1, int(duration * effective_fps + 0.5))
+                report.append(f"- 换算到实际 {effective_fps:g}fps 后应有 {exp_frames} 帧")
         if exp_frames:
             got = count_video_frames(ff, video)
             if got is None:

@@ -69,6 +69,29 @@ jobs:
       - name: Beats matcher regression test
         run: node tests/test_beats_norm.mjs
 
+      - name: Style regression test
+        run: python tests/test_style_director.py
+
+      - name: Motion regression test
+        run: node tests/test_motion.mjs
+
+      - name: Project workflow regression tests
+        run: python tests/test_project_workflow.py
+
+      - name: Install locked render dependencies
+        if: matrix.python == '3.13'
+        shell: bash
+        run: |
+          npm ci --prefix node --no-audit --no-fund
+          python -m pip install imageio-ffmpeg
+          node scripts/browser_runtime.mjs || node node/node_modules/playwright-core/cli.js install chromium
+
+      - name: Offline browser rendering regression
+        if: matrix.python == '3.13'
+        env:
+          HX_TEST_RENDER: "1"
+        run: python tests/test_project_workflow.py ProjectWorkflow.test_render_rate_and_cache
+
       # --- frontmatter description 的长度上限 ---
       # 超长时本地一切正常，只有换到按 1024 字符扫描的加载器才会「整个技能消失」，
       # 且不报错。这类缺陷在本地不可观测，只能在构建期钉住（issue #3）。

@@ -29,6 +29,7 @@ SKILL_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def main() -> int:
+    """建立素材与配置脚手架，供视频或封面流程复用。"""
     ap = argparse.ArgumentParser()
     ap.add_argument("dir")
     ap.add_argument("slug")
@@ -158,7 +159,7 @@ Logo 收尾、东方柔和有机、VFX 文字光标…），每种含画布/字�
 建议全片轮换 2–4 种风格，避免每场景一个样。
 
 ## 流程速查（详情见技能 SKILL.md）
-1. research/调研.md —— 按 reference/workflow-guide.md 派研究员，事实带 URL
+1. research/调研.md —— 按 references/workflow-guide.md 记录事实与来源
 2. narration.json —— 解说词定稿（`|` 切字幕块，中文每块 ≤16 字）
 3. project.json 的 order 填场景顺序（= narration.json 的 id 顺序）
 4. 分镜 script/storyboard.md —— **每场景先指定用哪个模板风格**
@@ -167,8 +168,9 @@ Logo 收尾、东方柔和有机、VFX 文字光标…），每种含画布/字�
    python <skill>/scripts/timeline_build.py --project .
    python <skill>/scripts/subs.py --project .
 6. 每个场景一个 frames/<id>.html（改编挑中的模板，或从 _template.html 复制；节拍用 B()）
-7. 渲染：node <skill>/scripts/render_video.mjs . [--preview 30]
-8. QC：python <skill>/scripts/qc_check.py --project .
+7. 确认通道：用 gate_check.py --project . --init 生成确认模板，填入用户已选的 render_channel
+8. 渲染：node <skill>/scripts/render_video.mjs . [--preview 30]
+9. QC：python <skill>/scripts/qc_check.py --project .
 
 ## ★ 封面（成片后必做）
 默认出**两张独立排版**的封面：

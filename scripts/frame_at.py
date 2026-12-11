@@ -154,6 +154,7 @@ def cut(src_png: str, out_png: str, mode: str, size, ff=None, video=None, at=Non
 
 
 def main() -> int:
+    """按实际成片帧率定位源场景、字幕和中间帧。"""
     ap = argparse.ArgumentParser(description="把「几分几秒」定位到具体帧 + 裁图")
     ap.add_argument("--project", default=".")
     ap.add_argument("--at", help="时间点：`1:23` 或 `83.5`（秒）")
@@ -171,6 +172,15 @@ def main() -> int:
 
     scenes, total = load_scenes(proj)
     tot_frames = int(total.get("total_frames") or 0)
+    meta_path = os.path.splitext(video)[0] + ".render.json"
+    shot_formats = ("png", "jpg")
+    if os.path.isfile(video) and os.path.isfile(meta_path):
+        with open(meta_path, encoding="utf-8") as metadata:
+            render = json.load(metadata)
+        fps = float(render.get("fps") or fps)
+        tot_frames = int(render.get("frames") or tot_frames)
+        if render.get("shot_mode") == "jpeg":
+            shot_formats = ("jpg", "png")
 
     if args.list:
         print(f"全片 {len(scenes)} 个场景 · {total.get('video_duration_sec')}s · "
@@ -204,8 +214,8 @@ def main() -> int:
 
     n = max(1, min(round(t * fps) + 1, tot_frames or 10 ** 9))
     n_final = max(1, min(round(e * fps), tot_frames or 10 ** 9))
-    src, miss = grab(n, frames_dir)
-    src_final, _ = grab(n_final, frames_dir)
+    src, miss = grab(n, frames_dir, shot_formats)
+    src_final, _ = grab(n_final, frames_dir, shot_formats)
     falling_back = src is None and os.path.exists(video)
     ff = ffmpeg_exe() if (falling_back or args.box or not args.no_images) else None
 

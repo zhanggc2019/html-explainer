@@ -1,6 +1,6 @@
 # 火山引擎语音合成 2.0（豆包）接入说明
 
-`html-explainer` 支持两个配音引擎。**跑 `tts_build.py` 之前必须先问用户用哪个**（SKILL.md 确认点 3）。
+`html-explainer` 支持两个配音引擎。第一次配置时使用用户选定的引擎和音色。
 
 | 引擎 | 密钥 | 音色 | 词级时间戳 | 什么时候用 |
 |---|---|---|---|---|
@@ -47,8 +47,8 @@
 ## 2. 三步配置
 
 ```bash
-# ① 选方案（会问用户：edge 还是火山）
-python <skill>/scripts/tts_setup.py --project .
+# ① 确认使用火山引擎，准备凭据模板
+python <skill>/scripts/tts_setup.py --project . --provider volcano
 #    选火山且缺 tts.env → 生成带注释的空模板并退出（退出码 2，NEXT_ACTION=fill_env）
 
 # ② 用户手工填 tts.env（这一步 agent 不参与）
@@ -56,14 +56,11 @@ python <skill>/scripts/tts_setup.py --project .
 #    https://console.volcengine.com/speech/new/setting/apikeys
 
 # ③ 回来测连接 + 选音色
-python <skill>/scripts/tts_setup.py --project . --check       # 测连接
-python <skill>/scripts/tts_setup.py --project . --list-voices # 列候选音色
+python <skill>/scripts/tts_setup.py --project . --provider volcano --list-voices
 python <skill>/scripts/tts_setup.py --project . --provider volcano --voice "解说小明 2.0"
 ```
 
-配置写进 `project.json` 的 `provider` / `voice` / `rate` 三个字段。
-**方案一旦选定立刻落盘** —— 因为填密钥会中断流程，若不落盘，用户回来跑 `--check` 时
-`project.json` 还写着 `edge`，会静默去测 edge（这个坑真踩过）。
+确定音色并验证连接后写入 `project.json` 的 `provider`、`voice` 和 `rate`。单独测试可带上 `--provider volcano --voice <音色> --check`。
 
 非交互场景（agent 代跑）看这三个标记：`NEXT_ACTION=ask_user_provider` /
 `NEXT_ACTION=fill_env` / `NEXT_ACTION=ask_user_voice` / `NEXT_ACTION=done`。
@@ -187,7 +184,7 @@ Body:   {user:{uid}, req_params:{text, speaker, audio_params:{format,sample_rate
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| `没有找到 tts.env` | 跑 `tts_setup.py --project .` 生成模板后填写 |
+| `没有找到 tts.env` | 跑 `tts_setup.py --project . --provider volcano` 生成模板后填写 |
 | `HTTP 401` / `Invalid X-Api-Key` | 密钥错、未开通服务，或该用旧版鉴权（填 `VOLC_APP_ID` + `VOLC_ACCESS_KEY`） |
 | `55000000 resource ID is mismatched with speaker related resource` | ① **音色名没被解析成 ID**（`speaker` 只认 ID；1.3.1 前 `tts_build.py` 走了未解析的路径，已修）② 音色与资源 ID 不匹配（预置音色要配 `seed-tts-2.0`）③ 该音色未在控制台开通。**先确认日志里打印的是不是 `xxx_uranus_bigtts` 形态的 ID**，再去查 ②③ —— 否则会白测一圈音色 |
 | `HTTP 404` | 音色与资源 ID 不匹配 —— 预置音色要配 `seed-tts-2.0` |

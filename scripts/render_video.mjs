@@ -40,9 +40,7 @@
  *
  * 【时长口径（继承并修正两级时钟）】
  *   场景时长 = 该段 MP3 的**容器时长**（tts_build.py 已裁首尾静音并回填）。
- *   总帧数 = layout._total.total_frames（声明值，全片渲染时采信；--preview 才现算）。
- *   **不要**自己从 duration_sec 重算 —— 它舍入到 3 位小数，重算会在 .5 帧边界差 1，
- *   QC 会报假截断；`-t` 也必须按 totalFrames/fps 反算（同一分歧的第二个出口）。
+ *   帧率一致时采信 layout 的声明帧数，换帧率时按场景时长重新量化。
  *
  * 用法（项目目录 = 含 project.json 的目录）
  *   node render_video.mjs <projectDir> [--out out/<slug>.mp4]
@@ -53,23 +51,22 @@
  *        [--workers 6] [--concurrency 3] [--recycle 150] [--resume]
  *        [--preview 30] [--keep-frames] [--mux-only] [--only <场景id,场景id>]
  *        [--audio audio/narration-full.mp3]
- *        [--png-fast|--jpeg] [--jpeg-quality 95] [--crf 18] [--preset medium] [--browser <exe>]
+ *        [--png|--png-fast|--jpeg] [--jpeg-quality 95] [--crf 18] [--preset medium] [--browser <exe>]
  *
  * 环境解析顺序：
  *   浏览器  env BROWSER_PATH → Chrome → Edge → playwright 自带 chromium
  *   ffmpeg  env FFMPEG_PATH → PATH → python -c imageio_ffmpeg（托管 venv）
  *   python  env PY → PATH python（用来问 imageio-ffmpeg 要静态 ffmpeg、跑积分器）
  */
-import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { browserRuntime } from './browser_runtime.mjs';
+import { clearFrames, prepareCache } from './render_cache.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SKILL_ROOT = path.resolve(__dirname, '..');
-const require = createRequire(path.join(SKILL_ROOT, 'node', 'package.json'));
 const SELF = path.basename(fileURLToPath(import.meta.url));
 
 // ---------- 工具 ----------
@@ -101,7 +98,7 @@ function parseArgs(argv) {
     else if (t === '--list-profiles') a.listProfiles = true;
     else if (t === '--quality') a.quality = argv[++i];
     else if (t === '--preview') a.preview = parseFloat(argv[++i]);
-    else if (t === '--fps') a.fps = parseFloat(argv[++i]);
+    else if (t === '--fps') a.fps = Number(argv[++i]);
     else if (t === '--shutter') a.shutter = parseFloat(argv[++i]);
     else if (t === '--shutter-flush') a.shutterFlush = parseFloat(argv[++i]);
     else if (t === '--shutter-only') a.shutterOnly = String(argv[++i] || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -115,8 +112,9 @@ function parseArgs(argv) {
     else if (t === '--recycle') a.recycle = parseInt(argv[++i], 10);
     else if (t === '--resume') a.resume = true;
     else if (t === '--jpeg') a.jpeg = true;
-    else if (t === '--jpeg-quality') a.jpegQuality = parseInt(argv[++i], 10);
+    else if (t === '--jpeg-quality') a.jpegQuality = Number(argv[++i]);
     else if (t === '--png-fast') a.pngFast = true;
+    else if (t === '--png') a.png = true;
     else if (t === '--crf') a.crf = parseInt(argv[++i], 10);
     else if (t === '--preset') a.preset = argv[++i];
     else if (t === '--scale') a.scale = parseFloat(argv[++i]);
@@ -130,9 +128,10 @@ function parseArgs(argv) {
   return a;
 }
 
+/** 打印档位与建议通道，实际通道以项目确认记录为准。 */
 function printProfiles() {
   process.stderr.write('可用档位（显式开关永远覆盖档位默认值）：\n\n');
-  process.stderr.write('  档位       画质    帧率   快门    截图模式   crf  preset      浏览器  说明\n');
+  process.stderr.write('  档位       画质    帧率   快门    建议通道   crf  preset      浏览器  说明\n');
   for (const [k, p] of Object.entries(PROFILES)) {
     process.stderr.write(`  ${k.padEnd(10)} ${p.quality.padEnd(7)} ${String(p.fps || 30).padEnd(6)} ` +
       `${String(p.shutter ? p.shutter + '°' : '关').padEnd(7)} ${p.shot.padEnd(9)} ${String(p.crf).padEnd(4)} ` +
@@ -178,15 +177,42 @@ function findManagedPythons(isWin) {
   return found;
 }
 
-function resolvePython() {
+/** 选用指定的 Python 或当前环境中能运行该步骤的解释器。 */
+function resolvePython(probe = 'import numpy, PIL') {
   const isWin = process.platform === 'win32';
   for (const py of [process.env.PY, ...findManagedPythons(isWin), 'python3', 'python'].filter(Boolean)) {
     try {
-      execFileSync(py, ['-c', 'import numpy, PIL'], { stdio: 'ignore' });
+      execFileSync(py, ['-c', probe], { stdio: 'ignore' });
       return py;
     } catch { /* next */ }
   }
   return null;
+}
+
+/** 从确认记录读取截图通道，核对调用者显式传入的参数。 */
+function confirmedChannel(projectDir, args) {
+  const py = resolvePython('pass');
+  if (!py) die('找不到 Python，无法检查 consent.json，请运行环境自检。');
+  if ([args.jpeg, args.pngFast, args.png].filter(Boolean).length > 1) {
+    die('--png、--png-fast 和 --jpeg 只能选一个。');
+  }
+  if (args.jpegQuality != null && (!args.jpeg || !Number.isInteger(args.jpegQuality)
+      || args.jpegQuality < 1 || args.jpegQuality > 100)) {
+    die('--jpeg-quality 需要与 --jpeg 一起使用，质量范围为 1–100。');
+  }
+  const requested = args.jpeg ? `jpeg q${args.jpegQuality ?? 82}`
+    : args.pngFast ? 'png-fast' : args.png ? 'png' : null;
+  let channel;
+  try {
+    channel = execFileSync(py, ['-X', 'utf8', path.join(__dirname, 'gate_check.py'),
+      '--project', projectDir, '--print-channel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  } catch (error) {
+    die(error.stderr?.trim() || error.message);
+  }
+  if (requested && channel !== requested) {
+    die(`截图参数指定了 ${requested}，consent.json 中已确认的是 ${channel}。`);
+  }
+  return channel;
 }
 
 // ---------- ffmpeg 解析 ----------
@@ -207,30 +233,6 @@ function resolveFfmpeg() {
       if (out && fs.existsSync(out)) return out;
     } catch { /* next */ }
   }
-  return null;
-}
-
-// ---------- 浏览器解析 ----------
-function resolveBrowserExec() {
-  if (process.env.BROWSER_PATH && fs.existsSync(process.env.BROWSER_PATH)) return process.env.BROWSER_PATH;
-  const candidates = [];
-  if (process.platform === 'win32') {
-    for (const p of [
-      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-      'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-      path.join(process.env.LOCALAPPDATA || '', 'Google\\Chrome\\Application\\chrome.exe'),
-      'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-      'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    ]) if (p) candidates.push(p);
-  } else if (process.platform === 'darwin') {
-    candidates.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-      '/Applications/Chromium.app/Contents/MacOS/Chromium');
-  } else {
-    candidates.push('/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
-      '/usr/bin/microsoft-edge');
-  }
-  for (const p of candidates) { try { if (fs.existsSync(p)) return p; } catch { /* ignore */ } }
   return null;
 }
 
@@ -332,36 +334,25 @@ const frameSeek = async (o) => {
 // 因为 PNG 是无损 deflate，高熵内容既压不小也压不快。
 //   --png-fast：CDP optimizeForSpeed，逐像素无损、约 4.4× 加速（体积 +22%）
 //   --jpeg：q82 41ms（13×）；q95 52ms，PSNR 41.7dB（低于 x264 crf18 自身失真，成片看不出）
-async function captureFrame({ page, cdp, outPath, args, W, H }) {
-  if (cdp) {
-    // ★ 通道必须一路贯穿到 CDP：写死 format:'png' 会让 --jpeg 通道静默出成 PNG 内容
-    //   装进 .jpg 文件名，ffmpeg 的 mjpeg 解码器当场报 "unsupported coding type" 并中断整片。
-    const opts = { format: 'png', optimizeForSpeed: true, captureBeyondViewport: false };
-    if (args.jpeg) {
-      opts.format = 'jpeg';
-      opts.quality = args.jpegQuality || 82;
-      delete opts.optimizeForSpeed;   // optimizeForSpeed 只对 png 有效
-    }
-    const sc = args.scale || 1;
-    if (sc !== 1) opts.clip = { x: 0, y: 0, width: W, height: H, scale: sc };
-    const r = await cdp.send('Page.captureScreenshot', opts);
-    fs.writeFileSync(outPath, Buffer.from(r.data, 'base64'));
-    return;
-  }
-  await page.screenshot({
-    path: outPath, type: args.jpeg ? 'jpeg' : 'png',
-    quality: args.jpeg ? (args.jpegQuality || 82) : undefined,
-  });
+/** 截图完成后再发布编号帧，避免续渲复用中途写出的文件。 */
+async function captureFrame(ctx, outPath, args) {
+  const bytes = args.jpeg ? await ctx.page.screenshot({ type: 'jpeg', quality: args.jpegQuality })
+    : await captureBytes(ctx);
+  fs.writeFileSync(outPath + '.part', bytes);
+  fs.renameSync(outPath + '.part', outPath);
 }
 
 // ★ captureBytes 刻意**恒为 PNG**：它有两个用途 —— ① 快门样本写进 shutter/ 目录
 //   （blur_integrate.py 只认 .png，且线性光积分要无损）；② `first.equals(last)` 的
 //   逐字节比对（无损才能判「真的没动」）。**不要**给它加 --jpeg 分支。
 //   需要「按通道出成品帧」的地方一律走 captureFrame。
-async function captureBytes({ page, cdp }) {
+/** 抓取无损帧，使用相同设备尺寸生成快门样本与 PNG 成品。 */
+async function captureBytes({ page, cdp, clip }) {
   if (cdp) {
-    const r = await cdp.send('Page.captureScreenshot',
-      { format: 'png', optimizeForSpeed: true, captureBeyondViewport: false });
+    // CDP 的截图大小由 clip.scale 控制；Playwright 的 page.screenshot 使用设备倍率。
+    const r = await cdp.send('Page.captureScreenshot', {
+      format: 'png', optimizeForSpeed: true, captureBeyondViewport: false, clip,
+    });
     return Buffer.from(r.data, 'base64');
   }
   return page.screenshot({ type: 'png' });
@@ -371,6 +362,7 @@ const pad6 = (n) => String(n).padStart(6, '0');
 const frameName = (n, ext) => `f_${pad6(n)}.${ext}`;
 
 // ---------- 主流程 ----------
+/** 校验项目和确认记录，按有效帧率截图并合成为 MP4。 */
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.listProfiles) { printProfiles(); return; }
@@ -379,28 +371,38 @@ async function main() {
   const pjPath = path.join(projectDir, 'project.json');
   if (!fs.existsSync(pjPath)) die(`没有 project.json：${pjPath}`);
   const pj = JSON.parse(fs.readFileSync(pjPath, 'utf8'));
+  if (args.preview != null && (!Number.isFinite(args.preview) || args.preview <= 0)) die('--preview 必须是正数秒。');
+  if ((args.resume && args.muxOnly) || (args.only?.length && (args.resume || args.muxOnly))) {
+    die('--resume、--only 与 --mux-only 应单独使用。');
+  }
 
   // ---------- 档位解析：档位给默认，显式开关覆盖 ----------
   const profName = args.profile || 'balanced';
   const prof = PROFILES[profName];
   if (!prof) die(`没有档位 ${profName}（可选：${Object.keys(PROFILES).join(' / ')}）`);
   const useLegacy = profName === 'legacy';
+  const channel = confirmedChannel(projectDir, args);
+  args.jpeg = channel.startsWith('jpeg ');
+  args.jpegQuality = args.jpeg ? Number(channel.split('q')[1]) : undefined;
 
   const pjW = pj.width || 1920, pjH = pj.height || 1080;
   const quality = args.quality || prof.quality;
   if (!(quality in QUALITY)) die(`--quality 只支持 ${Object.keys(QUALITY).join(' / ')}`);
   // 画布 viewport 恒为项目尺寸；只改 deviceScaleFactor（布局逐像素不变，采样更密）
-  const scale = args.scale != null ? args.scale
-    : (args.quality != null || prof.quality !== '1080p') ? QUALITY[quality] / pjH : (prof.scale || 1);
-  const fps = args.fps || pj.fps || prof.fps || 30;
+  const scale = args.scale ?? ((args.quality != null || prof.quality !== '1080p')
+    ? QUALITY[quality] / Math.min(pjW, pjH) : 1);
+  const fps = args.fps ?? ((args.profile && prof.fps) || Number(pj.fps) || prof.fps || 30);
+  if (!Number.isFinite(scale) || scale <= 0) die('--scale 必须是正数。');
+  if (!Number.isFinite(fps) || fps <= 0) die('--fps 必须是正数。');
   const shutter = args.shutter != null ? args.shutter : prof.shutter;
   const useShutter = shutter > 0;
   const workers = args.workers != null ? args.workers : (prof.workers || 0);
   const useWorkers = !useLegacy && (workers > 0);
-  const shotPngFast = args.pngFast || (!args.jpeg && prof.shot === 'png-fast');
+  const shotPngFast = channel === 'png-fast';
   const crf = args.crf != null ? args.crf : prof.crf;
   const preset = args.preset || prof.preset;
-  const outW = Math.round(pjW * scale), outH = Math.round(pjH * scale);
+  const outW = Math.ceil(Math.round(pjW * scale) / 2) * 2;
+  const outH = Math.ceil(Math.round(pjH * scale) / 2) * 2;
 
   const order = pj.order || [];
   if (!order.length) die('project.json 里没有 order（场景顺序）');
@@ -418,14 +420,23 @@ async function main() {
       die(`缺场景帧：frames/${id}.html`);
   }
 
-  const totalSec = order.reduce((s, id) => s + (layout[id]?.duration_sec || 0), 0)
-    + (pj.gap || 0) * (order.length - 1);
-  const preview = args.preview && args.preview > 0 ? Math.min(args.preview, totalSec) : null;
+  const gap = Number(layout._total?.gap_sec ?? pj.gap ?? 0);
+  const durations = order.map((id) => Number(layout[id]?.duration_sec));
+  if (!Number.isFinite(gap) || gap < 0 || durations.some((d) => !Number.isFinite(d) || d <= 0)) {
+    die('layout.json 的场景时长或间隔不合法，请重跑 timeline_build.py。');
+  }
+  const totalSec = durations.reduce((sum, dur) => sum + dur, 0) + gap * (order.length - 1);
+  const preview = args.preview == null ? null : Math.min(args.preview, totalSec);
   const renderSec = preview != null ? preview : totalSec;
 
   const declaredFrames = Number(layout?._total?.total_frames);
-  const useDeclared = preview == null && Number.isFinite(declaredFrames) && declaredFrames > 0;
-  const totalFrames = useDeclared ? declaredFrames : Math.max(1, Math.round(renderSec * fps));
+  const layoutFps = Number(layout?._total?.fps ?? pj.fps ?? 30);
+  const roundedFrames = Math.max(1, Math.round(renderSec * fps));
+  const useDeclared = preview == null && layoutFps === fps && Number.isInteger(declaredFrames) && declaredFrames > 0;
+  if (useDeclared && Math.abs(declaredFrames - roundedFrames) > 1) {
+    die('layout.json 的声明帧数与场景时长不一致，请重跑 timeline_build.py。');
+  }
+  const totalFrames = useDeclared ? declaredFrames : roundedFrames;
 
   // 帧号边界必须构造性无缝：先按累计时间一次算好每场起点，再令第 i 场终点 = 第 i+1 场起点。
   // 旧写法现场重算 `cursorSec+dur+gap`，浮点上可能差一个 ULP，舍入后正好差 1 →
@@ -433,9 +444,9 @@ async function main() {
   const sceneStarts = [];
   {
     let c = 0;
-    for (const id of order) {
+    for (const dur of durations) {
       sceneStarts.push(c);
-      c += (layout[id]?.duration_sec || 0) + (pj.gap || 0);
+      c += dur + gap;
     }
   }
   const scenes = [];
@@ -445,8 +456,10 @@ async function main() {
     const boundary = i + 1 < order.length ? Math.round(sceneStarts[i + 1] * fps) : totalFrames;
     const gfEnd = Math.min(totalFrames, boundary);
     const n = Math.max(0, gfEnd - gf);
-    if (n > 0) scenes.push({ id, gf, n, globalStart: sceneStarts[i], dur: layout[id]?.duration_sec || 0 });
+    if (n > 0) scenes.push({ id, gf, n, globalStart: sceneStarts[i], dur: durations[i] });
   }
+  const unknown = (args.only || []).filter((id) => !scenes.some((scene) => scene.id === id));
+  if (unknown.length) die(`--only 里这些场景不在当前渲染范围：${unknown.join(', ')}`);
 
   // --shutter-only 的 id 校验：打错一个字就会「全片静默不开快门」（拍出来没有运动模糊、
   // 但没有任何报错），所以必须在这里就死掉 —— 和 --only 同样的道理。
@@ -457,9 +470,9 @@ async function main() {
     if (!useShutter) log('⚠ 给了 --shutter-only 但快门是关的（--shutter 0）—— 该参数不生效');
   }
 
-  const framesDir = path.join(projectDir, 'render', 'frames');
-  const shutterDir = path.join(projectDir, 'render', 'shutter');
-  fs.mkdirSync(framesDir, { recursive: true });
+  const renderDir = preview == null ? path.join(projectDir, 'render') : path.join(projectDir, 'render', 'preview');
+  const framesDir = path.join(renderDir, 'frames');
+  const shutterDir = path.join(renderDir, 'shutter');
 
   // ---------- 快门样本的磁盘护栏（v2.0.2） ----------
   // ★ 为什么必须有：快门把每个动帧拆成 K 张样本图落盘，而积分与清理原本只在**全部截图
@@ -508,20 +521,11 @@ async function main() {
   const ffmpeg = resolveFfmpeg();
   if (!ffmpeg) die('找不到 ffmpeg：装到 PATH，或设 FFMPEG_PATH，或 python 装好 imageio-ffmpeg');
 
-  let chromium;
-  try { ({ chromium } = require('playwright-core')); }
-  catch { die(`playwright-core 缺失：在技能目录 node/ 下 npm install playwright-core（见 setup_env.sh）`); }
-
-  const browserExec = args.browser || resolveBrowserExec();
-  const launchOpts = { viewport: { width: pjW, height: pjH }, deviceScaleFactor: scale };
-  // 探测到的系统浏览器必须真正交给 launch()，否则 playwright-core 仍会去找自带 chromium。
-  if (browserExec) launchOpts.executablePath = browserExec;
-  else {
-    let bundled = null;
-    try { bundled = chromium.executablePath(); } catch { /* 老版本可能没有该 API */ }
-    if (!bundled || !fs.existsSync(bundled)) {
-      die('找不到可用浏览器：用 --browser <path> 或 BROWSER_PATH 指向 Chrome/Edge，或执行 npx playwright install chromium');
-    }
+  let chromium, browserExec;
+  const launchOpts = {};
+  if (!args.muxOnly) {
+    ({ chromium, executablePath: browserExec } = browserRuntime(args.browser));
+    launchOpts.executablePath = browserExec;
   }
 
   log(`项目：${projectDir}`);
@@ -555,11 +559,27 @@ async function main() {
 
   const chapterTicks = (pj.chapters || [])
     .map((c) => {
-      const i = order.indexOf(c.startSegment);
-      return i > 0 ? Math.round(order.slice(0, i)
-        .reduce((s, x) => s + (layout[x]?.duration_sec || 0) + (pj.gap || 0), 0)) / renderSec : null;
+      const t = sceneStarts[order.indexOf(c.startSegment)];
+      return t > 0 && t < renderSec ? t / renderSec : null;
     })
     .filter((x) => x != null);
+
+  const blocksByScene = new Map((subs.segments || []).map((seg) => {
+    const sourceFps = Number(subs.fps) || layoutFps;
+    const blocks = (seg.blocks || []).map((b) => {
+      if (sourceFps === fps) return { from: b.from, to: b.to, text: b.text, size: b.size };
+      const start = b.local_start_sec ?? ((b.from - 1) / sourceFps);
+      const end = b.global_end_sec == null || seg.start_sec == null ? b.to / sourceFps
+        : b.global_end_sec - seg.start_sec;
+      const from = Math.round(start * fps) + 1;
+      return { from, to: Math.max(from, Math.round(end * fps)), text: b.text, size: b.size };
+    });
+    return [seg.id, blocks];
+  }));
+  prepareCache({ project: projectDir, renderDir, scenes, allIds: order, blocks: blocksByScene, args,
+    settings: { fps, channel, scale, pjW, pjH, renderSec, shutter, chapterTicks, progress: pj.progress !== false,
+      shutterOnly: args.shutterOnly, motionHold: args.motionHold, motionGap: args.motionGap, samples: args.samples,
+      samplesMin: args.samplesMin, samplesMax: args.samplesMax } });
 
   // ---------- 超时看门狗 ----------
   // ★ 为什么必须有：Chrome 在多实例并发下偶发挂死（tab 崩溃 / 截图 IPC 不返回）。
@@ -593,7 +613,7 @@ async function main() {
 
   // ---- 一个页面的准备（两种路径共用） ----
   async function setupPage(browser, id) {
-    const page = await browser.newPage({ viewport: { width: pjW, height: pjH } });
+    const page = await browser.newPage({ viewport: { width: pjW, height: pjH }, deviceScaleFactor: scale });
     const cdp = shotPngFast ? await page.context().newCDPSession(page) : null;
     const htmlPath = path.join(projectDir, 'frames', `${id}.html`);
     await page.addInitScript(`window.__MG_RENDER__ = true;`);
@@ -618,11 +638,11 @@ async function main() {
     })`);
     const hasTl = await page.evaluate(`Boolean(window.__tl || (window.__timelines && Object.keys(window.__timelines).length))`);
     if (!hasTl) throw new Error('帧里没有 GSAP 时间轴（window.__tl）—— 见 frame-contract.md');
-    const seg = (subs.segments || []).find((s) => s.id === id);
-    const blocks = (seg?.blocks || []).map((b) => ({ from: b.from, to: b.to, text: b.text, size: b.size }));
+    const blocks = blocksByScene.get(id) || [];
     await page.evaluate(overlaySetupJs(blocks, fps, pj.progress !== false, chapterTicks));
     const hasMotion = await page.evaluate(`typeof window.__motion === 'function'`);
-    return { page, cdp, hasMotion };
+    const clip = scale === 1 ? undefined : { x: 0, y: 0, width: pjW, height: pjH, scale };
+    return { page, cdp, clip, hasMotion };
   }
 
   // ---- 单帧：抓图（含快门样本） ----
@@ -642,7 +662,7 @@ async function main() {
 
     if (!shutterHere(sc)) {
       await ctx.page.evaluate(frameSeek, { t, globalT, total: renderSec });
-      await captureFrame({ page: ctx.page, cdp: ctx.cdp, outPath: finalPath, args, W: pjW, H: pjH });
+      await captureFrame(ctx, finalPath, args);
       captures++;
       return;
     }
@@ -669,7 +689,7 @@ async function main() {
     const holdPx = args.motionHold != null ? args.motionHold : 1.0;
     if (farPx != null && farPx < holdPx) {
       await ctx.page.evaluate(frameSeek, { t, globalT, total: renderSec });
-      await captureFrame({ page: ctx.page, cdp: ctx.cdp, outPath: finalPath, args, W: pjW, H: pjH });
+      await captureFrame(ctx, finalPath, args);
       captures++;
       stillFrames++;
       motionHolds++;
@@ -686,8 +706,13 @@ async function main() {
     for (let k = 0; k < S; k++) {
       times.push(Math.min(Math.max(tA + (tB - tA) * ((k + 0.5) / S), 0), renderSec - 1e-6));
     }
-    const first = await (async () => { await ctx.page.evaluate(frameSeek, { t: times[0], globalT: sc.globalStart + times[0], total: renderSec }); return captureBytes({ page: ctx.page, cdp: ctx.cdp, args }); })();
-    const last = await (async () => { await ctx.page.evaluate(frameSeek, { t: times[S - 1], globalT: sc.globalStart + times[S - 1], total: renderSec }); return captureBytes({ page: ctx.page, cdp: ctx.cdp, args }); })();
+    /** 定位到当前曝光样本并截图。 */
+    async function sample(t) {
+      await ctx.page.evaluate(frameSeek, { t, globalT: sc.globalStart + t, total: renderSec });
+      return captureBytes(ctx);
+    }
+    const first = await sample(times[0]);
+    const last = await sample(times[S - 1]);
     captures += 2;
     if (S > 1 && first.equals(last)) {
       // hold：快门开合期间什么都没动 —— 剩下的样本全省，只截一张成品。
@@ -695,7 +720,7 @@ async function main() {
       //   直接 `fs.writeFileSync(finalPath, first)` 落盘的是 captureBytes 的 **PNG 字节**，
       //   会得到「.jpg 文件名装着 PNG 内容」的脏帧 —— ffmpeg 的 mjpeg 解码器读第一帧就报
       //   "unsupported coding type" 并以 -xerror 中断整片（实测 1254 个 hold 帧全中）。
-      await captureFrame({ page: ctx.page, cdp: ctx.cdp, outPath: finalPath, args, W: pjW, H: pjH });
+      await captureFrame(ctx, finalPath, args);
       captures -= 1;   // 只算一张有效
       stillFrames++;
       return;
@@ -707,8 +732,7 @@ async function main() {
     fs.writeFileSync(path.join(dir, '00.png'), first);
     shutterBytes += first.length;
     for (let k = 1; k < S - 1; k++) {
-      await ctx.page.evaluate(frameSeek, { t: times[k], globalT: sc.globalStart + times[k], total: renderSec });
-      const b = await captureBytes({ page: ctx.page, cdp: ctx.cdp, args });
+      const b = await sample(times[k]);
       fs.writeFileSync(path.join(dir, String(k).padStart(2, '0') + '.png'), b);
       shutterBytes += b.length;
       captures++;
@@ -802,7 +826,7 @@ async function main() {
     if (!py) die('开了 --shutter 但没有可用的 python+numpy+PIL —— 装依赖或加 --shutter 0');
     const t = Date.now();
     try {
-      execFileSync(py, [path.join(__dirname, 'blur_integrate.py'), '--project', projectDir,
+      execFileSync(py, [path.join(__dirname, 'blur_integrate.py'), '--render-dir', renderDir,
         '--workers', String(Math.max(1, Math.min(os.cpus().length - 1, 12))),
         // ★ 必须把渲染通道的扩展名传下去：积分器默认写 .png，而 --jpeg 通道下静帧是 .jpg，
         //   混在一起会让 ffmpeg 的 `f_%06d.jpg` 静默漏掉全部动帧。
@@ -828,8 +852,7 @@ async function main() {
     for (const sc of use) for (let i = 0; i < sc.n; i++) all.push({ sc, i, n: sc.gf + i + 1 });
 
     const pendingFrames = args.resume
-      ? all.filter((f) => !(fs.existsSync(path.join(framesDir, frameName(f.n, ext)))
-        || fs.existsSync(path.join(shutterDir, `f_${pad6(f.n)}`))))
+      ? all.filter((f) => !fs.existsSync(path.join(framesDir, frameName(f.n, ext))))
       : all;
     if (args.resume) log(`--resume：${all.length - pendingFrames.length} 帧已在盘上，补渲 ${pendingFrames.length} 帧`);
 
@@ -1051,7 +1074,7 @@ async function main() {
   // ★ 为什么必须有：image2 解复用器碰到缺号会打印 I/O error 并**停止解码**，
   //   而 `-t` 仍把容器时长写成全长、ffmpeg 退出码还是 0 → 产出「标题 6:11、实际
   //   3:41 后无画面」的坏片，整条流水线一路绿灯。这是典型的**静默失败**。
-  if (!skipCapture || true) {
+  {
     const missing = [];
     for (const sc of scenes) {
       for (let i = 0; i < sc.n; i++) {
@@ -1095,6 +1118,7 @@ async function main() {
   if (hasAudio) cmd.push('-i', audioPath);
   // 中间帧格式与最终编码质量解耦：--jpeg 只换帧容器，不代表要降码率
   cmd.push('-c:v', 'libx264', '-preset', preset, '-crf', String(crf), '-pix_fmt', 'yuv420p');
+  cmd.push('-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-frames:v', String(totalFrames));
   if (outH >= 1440 || outW >= 2560) {
     // 4K/60 需要更高 level，否则部分播放器/平台拒收
     cmd.push('-profile:v', 'high', '-level', outH >= 2160 ? '5.2' : '5.1');
@@ -1108,10 +1132,17 @@ async function main() {
     //   用 renderSec 锁长照样把最后一帧切掉 —— 这是同一个舍入分歧的第二个出口。
     cmd.push('-af', 'apad', '-t', (totalFrames / fps).toFixed(3));
   }
-  cmd.push(outPath);
+  const outExt = path.extname(outPath);
+  const pendingOutput = `${path.join(path.dirname(outPath), path.basename(outPath, outExt))}.rendering-${process.pid}${outExt || '.mp4'}`;
+  cmd.push(pendingOutput);
 
   log(hasAudio ? `合成：${totalFrames} 帧 + ${path.basename(audioPath)}` : '合成：无音轨（配音还没生成）');
-  execFileSync(ffmpeg, cmd, { stdio: 'inherit' });
+  try {
+    execFileSync(ffmpeg, cmd, { stdio: 'inherit' });
+    fs.renameSync(pendingOutput, outPath);
+  } finally {
+    if (fs.existsSync(pendingOutput)) fs.unlinkSync(pendingOutput);
+  }
   log(`✓ 成片：${outPath}`);
 
   // ---------- 元数据（给 QC / verify 读） ----------
@@ -1127,7 +1158,7 @@ async function main() {
     shutter_scenes: useShutter && args.shutterOnly && args.shutterOnly.length ? args.shutterOnly : null,
     shutter_frames: skipCapture ? null : shutterFrames,
     motion_holds: skipCapture ? null : motionHolds,
-    shot_mode: args.jpeg ? 'jpeg' : (shotPngFast ? 'png-fast' : 'png'),
+    shot_mode: args.jpeg ? 'jpeg' : (shotPngFast ? 'png-fast' : 'png'), render_channel: channel,
     // 快门磁盘护栏的实况：阈值、增量积分次数、样本体积峰值。事后核对"到底堆了多少"用这个，
     // 不用去猜（本项是 v2.0.2 新增，--shutter-flush 0 时 flush_bytes = 0、peak 会等于全片之和）。
     shutter_flush_bytes: useShutter ? shutterFlushBytes : null,
@@ -1151,7 +1182,7 @@ async function main() {
   log(`耗时：截图 ${fmt(shotSec)}s + 积分 ${fmt(integrateSec)}s = ${fmt((Date.now() - t0) / 1000)}s`);
 
   if (!args.keepFrames && preview != null) {
-    for (const f of fs.readdirSync(framesDir)) fs.unlinkSync(path.join(framesDir, f));
+    clearFrames(framesDir);
   }
 }
 

@@ -222,6 +222,7 @@ def interactive_ask(prompt: str, options: list[tuple[str, str]], default_idx: in
 
 
 def run(args) -> int:
+    """配置明确选择的配音，凭据或音色未就绪时返回下一步。"""
     proj, pj = load_project(args.project)
     provider = (args.provider or os.environ.get("TTS_PROVIDER")
                 or pj.get("provider") or "").lower()
@@ -243,12 +244,6 @@ def run(args) -> int:
              ("火山引擎语音合成 2.0", "音质更好、需 API Key（约 1 分钟配置）")])
         provider = "edge" if choice.startswith("edge") else "volcano"
 
-    # ★ 方案一旦确定立刻落盘。用户填 key 会中断流程，若不落盘，
-    #   回来跑 --check 时 project.json 还写着 edge，会静默去测 edge（踩过这个坑）。
-    if pj.get("provider") != provider:
-        pj["provider"] = provider
-        save_project(proj, pj)
-
     # ---- ② 密钥（仅火山） ----
     if provider == "volcano":
         env_path, created = ensure_env_file(proj)
@@ -263,28 +258,27 @@ def run(args) -> int:
             print()
             print("NEXT_ACTION=fill_env")
             return 2
-        voice_for_check = resolve_voice("volcano", args.voice or pj.get("voice", ""))
-        st = tts_volcano.check(proj, voice_for_check)
-        if not st["ok"]:
-            print(f"✗ 密钥已存在但连接未通过（{st['stage']}）：\n{st['detail']}", file=sys.stderr)
-            print(f"  tts.env：{env_path}", file=sys.stderr)
-            return 1
-        print(f"✓ 连接正常 · 音色 {st['voice']} · 密钥 {st['key_masked']}")
 
     # ---- ③ 选音色 ----
     name_or_id = args.voice or ""
     if not name_or_id:
         if not sys.stdin.isatty():
-            default = tts_volcano.DEFAULT_VOICE if provider == "volcano" else EDGE_DEFAULT_ZH
-            print(f"未指定音色，使用默认 {default}")
+            print(f"请选择音色后传入 --voice；可用 --provider {provider} --list-voices 查看候选。")
             print("NEXT_ACTION=ask_user_voice")
-            name_or_id = default
+            return 1
         else:
             print_voices(provider)
-            name_or_id = input("音色（填序号 / 名称 / 直接给 ID，回车用默认）：").strip() or ""
+            name_or_id = input("音色（填序号 / 名称 / 直接给 ID，回车用当前音色或语言默认）：").strip()
+            if not name_or_id and pj.get("provider") == provider:
+                name_or_id = pj.get("voice") or ""
 
-    default_voice = tts_volcano.DEFAULT_VOICE if provider == "volcano" else EDGE_DEFAULT_ZH
+    lang = str(pj.get("lang") or "zh").lower()
+    default_voice = tts_volcano.DEFAULT_VOICE if provider == "volcano" else (
+        EDGE_DEFAULT_EN if lang.startswith("en") else EDGE_DEFAULT_ZH
+    )
     voice = resolve_voice(provider, name_or_id) or default_voice
+    if provider == "volcano" and cmd_check(proj, provider, voice):
+        return 1
 
     # ---- 写回 project.json ----
     pj["provider"] = provider
@@ -296,15 +290,13 @@ def run(args) -> int:
     print(f"✓ 已写入 {os.path.join(proj, 'project.json')}")
     rate_shown = f"{pj['rate']}%（快慢百分比）" if provider == "volcano" else pj["rate"]
     print(f"  方案 {provider} · 音色 {voice} · 语速 {rate_shown}")
-    if provider == "volcano":
-        print("  下一步：python <skill>/scripts/tts_build.py --project .")
-    else:
-        print("  下一步：python <skill>/scripts/tts_build.py --project .")
+    print("  下一步：python <skill>/scripts/tts_build.py --project .")
     print("NEXT_ACTION=done")
     return 0
 
 
 def main() -> int:
+    """解析设置向导和只读查询的命令行参数。"""
     p = argparse.ArgumentParser(description="html-explainer 配音方案设置向导")
     p.add_argument("--project", default=".")
     p.add_argument("--provider", default="", choices=["", "edge", "volcano"])
@@ -328,7 +320,11 @@ def main() -> int:
         return 0
     if args.check:
         return cmd_check(proj, provider, resolve_voice(provider, args.voice))
-    return run(args)
+    try:
+        return run(args)
+    except EOFError:
+        print("交互输入已结束；请传入 --provider 与 --voice。", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

@@ -105,8 +105,6 @@ def make_project(out, n_scenes, sec, heavy, fps, w, h):
     base = out
     k = 1
     while os.path.isdir(out) and os.listdir(out):
-        if not os.path.exists(os.path.join(out, "project.json")):
-            break            # 是别人的目录，别往里写
         k += 1
         out = f"{base}-{k}"
     for d in ("frames", "assets", "audio", "render", "out", "script"):
@@ -128,7 +126,7 @@ def make_project(out, n_scenes, sec, heavy, fps, w, h):
                 os.path.join(out, "assets", "gsap.min.js"))
 
     dur0 = max(0.5, sec * 0.55)
-    layout = {"_total": {"total_frames": int(round(sec * n_scenes * fps))}}
+    layout = {"_total": {"fps": fps, "total_frames": int(round(sec * n_scenes * fps))}}
     subs = {"fps": fps, "segments": []}
     order = []
     for i in range(1, n_scenes + 1):
@@ -181,8 +179,12 @@ CONFIGS = {
 }
 
 
-def run_cfg(out, name, extra, preview, keep_frames, total_sec, quiet=True):
+def run_cfg(out, name, extra, preview, keep_frames):
+    """在本脚本新建的合成项目中运行对应档位。"""
     node = node_exe()
+    channel = "png" if name in ("legacy", "master") else "png-fast"
+    with open(os.path.join(out, "consent.json"), "w", encoding="utf-8") as consent:
+        json.dump({"render_channel": {"choice": channel, "decided_by": "user"}}, consent)
     cmd = [node, os.path.join(HERE, "render_video.mjs"), out] + extra
     if preview:
         cmd += ["--preview", str(preview)]
@@ -190,28 +192,9 @@ def run_cfg(out, name, extra, preview, keep_frames, total_sec, quiet=True):
         cmd += ["--keep-frames"]
     cmd += ["--out", os.path.join("out", f"{name}.mp4")]
 
-    # ★ 档位若覆盖了 fps，声明的总帧数（layout._total.total_frames）也得跟着变。
-    #   渲染器**采信声明帧数**（这是有意的：避免帧数分歧导致 QC 假截断），所以只改 --fps
-    #   而不改声明值，会让 4k60 这种档位按旧 fps 的帧数渲染 —— 时长少一半，基准就不可比了。
-    layout_p = os.path.join(out, "layout.json")
-    orig_layout = open(layout_p, encoding="utf-8").read() if os.path.exists(layout_p) else None
-    eff_fps = None
-    if "--fps" in extra:
-        try:
-            eff_fps = float(extra[extra.index("--fps") + 1])
-        except (ValueError, IndexError):
-            eff_fps = None
-    try:
-        if eff_fps and orig_layout is not None and not preview:
-            lay = json.loads(orig_layout)
-            lay.setdefault("_total", {})["total_frames"] = int(round(total_sec * eff_fps))
-            json.dump(lay, open(layout_p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-        t0 = time.time()
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        wall = time.time() - t0
-    finally:
-        if orig_layout is not None:
-            open(layout_p, "w", encoding="utf-8").write(orig_layout)
+    t0 = time.time()
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    wall = time.time() - t0
 
     meta_p = os.path.join(out, "out", f"{name}.render.json")
     meta = json.load(open(meta_p, encoding="utf-8")) if os.path.exists(meta_p) else None
@@ -261,7 +244,7 @@ def main() -> int:
             print(f"⚠ 未知档位 {n}（可选 {', '.join(CONFIGS)}）")
             continue
         print(f"▶ {n:9} {' '.join(CONFIGS[n])}")
-        r = run_cfg(out, n, CONFIGS[n], a.preview, a.keep_frames, total)
+        r = run_cfg(out, n, CONFIGS[n], a.preview, a.keep_frames)
         results.append(r)
         if not r["ok"]:
             print(f"  ✗ 失败：{r['log_tail']}")

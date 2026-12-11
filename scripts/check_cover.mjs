@@ -78,6 +78,7 @@ function parseArgs(argv) {
 }
 
 function resolveBrowserExec() {
+  if (process.env.BROWSER_PATH && fs.existsSync(process.env.BROWSER_PATH)) return process.env.BROWSER_PATH;
   const isWin = process.platform === 'win32';
   const cands = isWin ? [
     path.join(process.env['PROGRAMFILES'] || 'C:/Program Files', 'Google/Chrome/Application/chrome.exe'),
