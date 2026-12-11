@@ -32,17 +32,23 @@ If the remote branch does not yet contain `scripts/setup_env.py`, use a local ch
 
 **Windows PowerShell**
 
-This example installs from Git. If you already have a checkout or an extracted ZIP, set `$skill` to its directory and continue with the environment setup. To reuse an existing virtual environment, set `$env:PY` to its `python.exe`.
+This example installs from Git. If you already have a checkout or an extracted ZIP, set `$skill` to its directory and continue with the environment check. For a Skill already installed in WorkBuddy, use the existing directory under `$env:USERPROFILE/.workbuddy/skills/html-explainer`. The check uses `PY` or the active virtual environment first and can reuse WorkBuddy's managed Python.
 
 ```powershell
 $skill = Join-Path $env:USERPROFILE '.agents/skills/html-explainer'
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $skill) | Out-Null
 git clone https://github.com/zhanggc2019/html-explainer.git "$skill"
 
-python -m venv "$skill/.venv"
-$env:PY = Join-Path $skill '.venv/Scripts/python.exe'
+$workBuddyPython = Join-Path $env:USERPROFILE '.workbuddy/binaries/python/envs/default/Scripts/python.exe'
+if (-not $env:PY) {
+    $env:PY = if ($env:VIRTUAL_ENV -or -not (Test-Path -LiteralPath $workBuddyPython -PathType Leaf)) {
+        (Get-Command python).Source
+    } else {
+        $workBuddyPython
+    }
+}
 $env:PYTHONUTF8 = '1'
-& $env:PY "$skill/scripts/setup_env.py" --install
+& $env:PY "$skill/scripts/setup_env.py"
 ```
 
 **macOS and Linux (Bash)**
@@ -52,12 +58,12 @@ skill="$HOME/.agents/skills/html-explainer"
 mkdir -p "$(dirname "$skill")"
 git clone https://github.com/zhanggc2019/html-explainer.git "$skill"
 
-python3 -m venv "$skill/.venv"
-export PY="$skill/.venv/bin/python"
-bash "$skill/setup_env.sh" --install
+bash "$skill/setup_env.sh"
 ```
 
-The environment check launches Chromium. Omit `--install` for a check-only run. Setup uses the network to fetch missing dependencies. Rendering uses local fonts, scripts, and assets. Edge TTS needs a network connection to generate narration. Volcano Engine also needs an API key stored in the local `tts.env`. [Volcano TTS setup (Chinese)](references/volcano-tts.md)
+The check launches Chromium. You can use the Skill when it prints `环境就绪`. If it reports missing dependencies, rerun with the same interpreter and add `--install`. To isolate the Skill's dependencies, create a virtual environment with `python -m venv` and point `PY` to it.
+
+Rendering uses local fonts, scripts, and assets. Edge TTS needs a network connection to generate narration. Volcano Engine also needs an API key stored in the local `tts.env`. [Volcano TTS setup (Chinese)](references/volcano-tts.md)
 
 ## First run
 
@@ -101,6 +107,7 @@ See the [workflow guide (Chinese)](references/workflow-guide.md#修订现有项�
 |---|---|
 | The skill is missing in Codex | Check for `SKILL.md` under `~/.agents/skills/html-explainer/` or the equivalent path in the project. Restart Codex if the update does not appear |
 | Chromium fails to launch | Check the local Chrome or Edge installation. For a custom location, set `BROWSER_PATH` to the executable |
+| pip reports `IncompleteRead` | The download ended early. Check an existing Python environment first, then install only if dependencies are missing |
 | The renderer reports missing consent or a channel mismatch | Run `gate_check.py --project <video-project> --show` and record the chosen channel, or let the render command use the existing record |
 | TTS returns `NEXT_ACTION=fill_env` | Fill in the local `tts.env` and rerun with the selected provider and voice |
 

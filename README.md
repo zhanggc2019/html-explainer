@@ -32,17 +32,23 @@
 
 **Windows PowerShell**
 
-下面是首次从 Git 安装的示例。已有检出或解压目录时，直接把 `$skill` 设为该目录，从虚拟环境设置继续。已有虚拟环境时，可用它的 `python.exe` 路径设置 `$env:PY`。
+下面是首次从 Git 安装的示例。已有检出或解压目录时，将 `$skill` 设为该目录，再运行环境自检。若 WorkBuddy 已安装此 Skill，使用 `$env:USERPROFILE/.workbuddy/skills/html-explainer` 下的现有目录。自检会优先使用 `PY` 或已激活的虚拟环境，也会复用 WorkBuddy 托管的 Python。
 
 ```powershell
 $skill = Join-Path $env:USERPROFILE '.agents/skills/html-explainer'
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $skill) | Out-Null
 git clone https://github.com/zhanggc2019/html-explainer.git "$skill"
 
-python -m venv "$skill/.venv"
-$env:PY = Join-Path $skill '.venv/Scripts/python.exe'
+$workBuddyPython = Join-Path $env:USERPROFILE '.workbuddy/binaries/python/envs/default/Scripts/python.exe'
+if (-not $env:PY) {
+    $env:PY = if ($env:VIRTUAL_ENV -or -not (Test-Path -LiteralPath $workBuddyPython -PathType Leaf)) {
+        (Get-Command python).Source
+    } else {
+        $workBuddyPython
+    }
+}
 $env:PYTHONUTF8 = '1'
-& $env:PY "$skill/scripts/setup_env.py" --install
+& $env:PY "$skill/scripts/setup_env.py"
 ```
 
 **macOS、Linux（Bash）**
@@ -52,12 +58,12 @@ skill="$HOME/.agents/skills/html-explainer"
 mkdir -p "$(dirname "$skill")"
 git clone https://github.com/zhanggc2019/html-explainer.git "$skill"
 
-python3 -m venv "$skill/.venv"
-export PY="$skill/.venv/bin/python"
-bash "$skill/setup_env.sh" --install
+bash "$skill/setup_env.sh"
 ```
 
-自检会实际启动 Chromium。只检查环境时，省略 `--install`。安装步骤需要联网下载缺失依赖，后续渲染使用本地字体、脚本和素材。生成配音时，Edge TTS 需要联网，火山引擎还需要 API Key。密钥写在本地 `tts.env`。 [火山 TTS 配置](references/volcano-tts.md)
+自检会实际启动 Chromium。看到「环境就绪」即可使用。自检报缺项时，可用同一解释器加 `--install` 补装。需要为 Skill 隔离依赖时，再用 `python -m venv` 建环境并将 `PY` 指向它。
+
+渲染使用本地字体、脚本和素材。生成配音时，Edge TTS 需要联网，火山引擎还需要 API Key。密钥写在本地 `tts.env`。 [火山 TTS 配置](references/volcano-tts.md)
 
 ## 第一次运行
 
@@ -101,6 +107,7 @@ $sample = Join-Path ([IO.Path]::GetTempPath()) 'html-explainer-smoke'
 |---|---|
 | Codex 找不到 Skill | 确认 `SKILL.md` 位于 `~/.agents/skills/html-explainer/` 或项目中的对应路径。更新未出现时重启 Codex |
 | 自检报 Chromium 启动失败 | 先检查本机 Chrome 或 Edge。自定义安装位置可用 `BROWSER_PATH` 指定可执行文件 |
+| pip 下载报 `IncompleteRead` | 下载提前中断。先用已有 Python 环境自检，确认确实缺包时再补装 |
 | 渲染报 `consent.json` 缺失或通道不一致 | 用 `gate_check.py --project <视频项目> --show` 查看记录，补填已选通道或让渲染命令直接沿用记录 |
 | 配音返回 `NEXT_ACTION=fill_env` | 在本机生成的 `tts.env` 中填好凭据，再用已选的引擎和音色继续 |
 

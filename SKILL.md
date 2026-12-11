@@ -20,14 +20,23 @@ agent_created: true
 
 ## 运行环境
 
-Python 最低支持 3.9，Windows 上的 3.12 和 3.13 都可使用。直接使用项目现有的 Python 虚拟环境。其他依赖为 Node 20+、Chrome/Edge 或 Playwright Chromium，以及 FFmpeg。Bash 可运行 `bash setup_env.sh`。PowerShell 示例从 Skill 根目录执行。
+Python 最低支持 3.9，Windows 上的 3.12 和 3.13 都可使用。优先用指定的 `PY` 或已激活的虚拟环境。在 WorkBuddy 沿用其托管 Python，先自检再决定是否补装依赖。其他依赖为 Node 20+、Chrome/Edge 或 Playwright Chromium，以及 FFmpeg。Bash 可运行 `bash setup_env.sh`。PowerShell 示例从 Skill 根目录执行。
 
 ```powershell
 $skill = (Get-Location).Path
-$env:PY = (Get-Command python).Source
+$workBuddyPython = Join-Path $env:USERPROFILE '.workbuddy/binaries/python/envs/default/Scripts/python.exe'
+if (-not $env:PY) {
+    $env:PY = if ($env:VIRTUAL_ENV -or -not (Test-Path -LiteralPath $workBuddyPython -PathType Leaf)) {
+        (Get-Command python).Source
+    } else {
+        $workBuddyPython
+    }
+}
 $env:PYTHONUTF8 = '1'
-& $env:PY "$skill/scripts/setup_env.py"  # 加 --install 补装缺失项
+& $env:PY "$skill/scripts/setup_env.py"
 ```
+
+看到「环境就绪」即可使用。仅在自检报缺项时考虑加 `--install`。需要单独隔离依赖时再建 `.venv`，并将 `PY` 指向它。
 
 渲染工具在 Skill 目录，`--project` 或 Node 命令的位置参数指向视频项目目录。PowerShell 用 `&` 调用有空格的可执行路径。
 
