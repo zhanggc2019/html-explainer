@@ -13,7 +13,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 NODE_DIR = ROOT / "node"
-PY_DEPS = ("edge-tts==7.3.1", "numpy", "pillow", "imageio-ffmpeg")
+PY_DEPS = ("numpy", "pillow", "imageio-ffmpeg")
+EDGE_TTS_MIN = (7, 3, 1)
+EDGE_TTS_REQUIREMENT = "edge-tts==" + ".".join(map(str, EDGE_TTS_MIN))
 
 
 def command(args, timeout=20):
@@ -34,10 +36,12 @@ def install(args):
         return False
 
 
-def python_dependencies():
-    """在当前解释器下实测导入及 edge-tts 的最低版本。"""
-    code = ("import edge_tts, numpy, PIL, imageio_ffmpeg, importlib.metadata as m; "
-            "assert tuple(map(int, m.version('edge-tts').split('.')[:3])) >= (7, 3, 1)")
+def python_dependencies(include_edge):
+    """实测导入公共依赖，并按需检查 Edge TTS 的最低版本。"""
+    code = "import numpy, PIL, imageio_ffmpeg"
+    if include_edge:
+        code += ("; import edge_tts, importlib.metadata as m; "
+                 f"assert tuple(map(int, m.version('edge-tts').split('.')[:3])) >= {EDGE_TTS_MIN!r}")
     return command([sys.executable, "-c", code])[0]
 
 
@@ -59,20 +63,24 @@ def main():
     """验证锁定的 Node 包、实际浏览器启动和 FFmpeg。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install", action="store_true", help="联网补装缺失依赖")
+    parser.add_argument("--provider", choices=("edge", "volcano"),
+                        help="检查所选配音引擎的依赖，默认只检查公共依赖")
     args = parser.parse_args()
     if sys.version_info < (3, 9):
         parser.error(f"当前 Python 为 {sys.version.split()[0]}，最低支持 3.9。")
     print(f"Python {sys.version.split()[0]} · {sys.executable}", flush=True)
     missing = []
-    python_ok = python_dependencies()
+    include_edge = args.provider == "edge"
+    requirements = (*PY_DEPS, EDGE_TTS_REQUIREMENT) if include_edge else PY_DEPS
+    python_ok = python_dependencies(include_edge)
     if args.install and not python_ok:
         pip_args = [sys.executable, "-m", "pip", "install"]
         if sys.prefix == sys.base_prefix:
             pip_args.append("--user")
-        install([*pip_args, *PY_DEPS])
-        python_ok = python_dependencies()
+        install([*pip_args, *requirements])
+        python_ok = python_dependencies(include_edge)
     if not python_ok:
-        missing.append("Python 依赖：" + " ".join(PY_DEPS))
+        missing.append("Python 依赖：" + " ".join(requirements))
 
     lock = json.loads((NODE_DIR / "package-lock.json").read_text(encoding="utf-8"))
     locked = lock["packages"]["node_modules/playwright-core"]

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 
@@ -17,6 +18,7 @@ SCRIPTS = ROOT / "scripts"
 ENV = {**os.environ, "PYTHONUTF8": "1", "PY": sys.executable}
 sys.path.insert(0, str(SCRIPTS))
 from qc_check import count_video_frames, ffmpeg_exe
+import setup_env
 
 
 def run(*args):
@@ -75,6 +77,33 @@ class ProjectWorkflow(unittest.TestCase):
         self.check_ok(run(sys.executable, SCRIPTS / "tts_setup.py", "--project", self.project,
                           "--provider", "edge", "--voice", "en-US-AriaNeural"))
         self.assertEqual(json.loads(project_file.read_text(encoding="utf-8"))["voice"], "en-US-AriaNeural")
+
+    def test_setup_installs_edge_only_when_selected(self):
+        """检查安装命令，确认下载的依赖与明确选择的引擎一致。"""
+        cases = (([], False), (["--provider", "volcano"], False), (["--provider", "edge"], True))
+        for flags, needs_edge in cases:
+            with self.subTest(flags=flags):
+                with patch.object(sys, "argv", ["setup_env.py", "--install", *flags]), \
+                        patch.object(setup_env, "command", return_value=(False, "")) as probe, \
+                        patch.object(setup_env, "find_node", return_value=None), \
+                        patch.object(setup_env, "install") as install, \
+                        patch("builtins.print"):
+                    setup_env.main()
+                pip_args = install.call_args.args[0]
+                self.assertEqual(any(str(arg).startswith("edge-tts==") for arg in pip_args), needs_edge)
+                self.assertEqual("import edge_tts" in probe.call_args_list[0].args[0][-1], needs_edge)
+
+    def test_volcano_build_starts_without_edge(self):
+        """关闭第三方包加载，验证火山入口及 Edge 的缺依赖提示。"""
+        write_json(self.project / "project.json", {"provider": "volcano"})
+        write_json(self.project / "narration.json", [])
+        args = (sys.executable, "-S", SCRIPTS / "tts_build.py", "--project", self.project)
+        self.check_ok(run(*args, "--provider", "volcano"))
+        manifest = self.project / "audio-manifest.json"
+        self.assertEqual(json.loads(manifest.read_text(encoding="utf-8"))["provider"], "volcano")
+        edge = run(*args, "--provider", "edge")
+        self.assertNotEqual(edge.returncode, 0)
+        self.assertIn("setup_env.py --install --provider edge", edge.stderr)
 
     def test_packaging_excludes_local_projects(self):
         """发布包只包含 Skill 交付物，并保留依赖锁。"""

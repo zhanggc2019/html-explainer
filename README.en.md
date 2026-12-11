@@ -63,7 +63,9 @@ bash "$skill/setup_env.sh"
 
 The check launches Chromium. You can use the Skill when it prints `环境就绪`. If it reports missing dependencies, rerun with the same interpreter and add `--install`. To isolate the Skill's dependencies, create a virtual environment with `python -m venv` and point `PY` to it.
 
-Rendering uses local fonts, scripts, and assets. Edge TTS needs a network connection to generate narration. Volcano Engine also needs an API key stored in the local `tts.env`. [Volcano TTS setup (Chinese)](references/volcano-tts.md)
+Setup checks and installs the shared dependencies by default. For Edge voiceover, use `setup_env.py --install --provider edge` to install its Python package. For Volcano Engine, use `tts_setup.py --provider volcano` to configure the engine and voice, and store its API key in the local `tts.env`. [Volcano TTS setup (Chinese)](references/volcano-tts.md)
+
+Rendering uses local fonts, scripts, and assets. Voiceover generation connects to the selected speech service.
 
 ## First run
 

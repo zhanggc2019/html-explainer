@@ -38,6 +38,8 @@ $env:PYTHONUTF8 = '1'
 
 看到「环境就绪」即可使用。仅在自检报缺项时考虑加 `--install`。需要单独隔离依赖时再建 `.venv`，并将 `PY` 指向它。
 
+常规自检只覆盖公共依赖。选用 Edge 配音时，可给 `setup_env.py` 加 `--provider edge` 检查，缺项时再加 `--install`。火山配音使用公共依赖，凭据由火山接口读取。引擎用 `--provider volcano` 或项目的 `provider` 字段指定。
+
 渲染工具在 Skill 目录，`--project` 或 Node 命令的位置参数指向视频项目目录。PowerShell 用 `&` 调用有空格的可执行路径。
 
 ## 新片
@@ -53,11 +55,13 @@ $env:PYTHONUTF8 = '1'
 ```powershell
 $project = 'D:/Videos/my-video'
 $py = $env:PY
+$provider = '<已选引擎 edge 或 volcano>'
+$voice = '<已选音色 ID>'
 & $py "$skill/scripts/new_project.py" $project my-video --topic "主题" --fps 30
 & $py "$skill/scripts/gate_check.py" --project $project --init
 # 写入已确认的解说词和场景顺序
-& $py "$skill/scripts/tts_setup.py" --project $project --provider edge --voice zh-CN-YunxiNeural
-& $py "$skill/scripts/tts_build.py" --project $project
+& $py "$skill/scripts/tts_setup.py" --project $project --provider $provider --voice $voice
+& $py "$skill/scripts/tts_build.py" --project $project --provider $provider
 & $py "$skill/scripts/timeline_build.py" --project $project
 & $py "$skill/scripts/subs.py" --project $project
 # 填写用户已确认的场景制作选项

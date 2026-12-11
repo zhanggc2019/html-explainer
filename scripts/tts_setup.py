@@ -176,7 +176,7 @@ def cmd_status(proj: str, pj: dict) -> int:
             import edge_tts  # noqa: F401
             print("edge-tts：已安装（免费，无需密钥）")
         except ImportError:
-            print("edge-tts：未安装 → pip install edge-tts")
+            print("edge-tts：不可用。补装命令：python <skill>/scripts/setup_env.py --install --provider edge")
     return 0
 
 
@@ -194,7 +194,8 @@ def cmd_check(proj: str, provider: str, voice: str) -> int:
     try:
         import edge_tts  # noqa: F401
     except ImportError:
-        print("✗ edge-tts 未安装：pip install edge-tts", file=sys.stderr)
+        print("✗ edge-tts 不可用。补装命令：python <skill>/scripts/setup_env.py --install --provider edge",
+              file=sys.stderr)
         return 1
     if shutil.which("ffmpeg") is None:
         try:

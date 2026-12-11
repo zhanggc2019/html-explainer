@@ -63,7 +63,9 @@ bash "$skill/setup_env.sh"
 
 自检会实际启动 Chromium。看到「环境就绪」即可使用。自检报缺项时，可用同一解释器加 `--install` 补装。需要为 Skill 隔离依赖时，再用 `python -m venv` 建环境并将 `PY` 指向它。
 
-渲染使用本地字体、脚本和素材。生成配音时，Edge TTS 需要联网，火山引擎还需要 API Key。密钥写在本地 `tts.env`。 [火山 TTS 配置](references/volcano-tts.md)
+默认只检查和安装公共依赖。选择 Edge 配音时，用 `setup_env.py --install --provider edge` 补装对应的 Python 包。选择火山配音时，用 `tts_setup.py --provider volcano` 配置引擎和音色，API Key 写在本地 `tts.env`。 [火山 TTS 配置](references/volcano-tts.md)
+
+视频渲染使用本地字体、脚本和素材。生成配音时需要访问所选的语音服务。
 
 ## 第一次运行
 

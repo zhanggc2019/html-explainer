@@ -57,8 +57,6 @@ import re
 import subprocess
 import sys
 
-import edge_tts
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tts_volcano  # noqa: E402
 
@@ -100,7 +98,21 @@ def sanitize_for_tts(text: str) -> str:
     return "".join(out)
 
 
+def _load_edge_tts():
+    """只在使用 Edge 引擎时导入依赖，并提示如何补装。"""
+    try:
+        import edge_tts
+    except ImportError as exc:
+        raise RuntimeError(
+            "当前 Python 的 Edge TTS 依赖不可用。请用同一解释器运行 "
+            "python <skill>/scripts/setup_env.py --install --provider edge"
+        ) from exc
+    return edge_tts
+
+
 def _boundary_kwarg() -> str:
+    """检测当前 Edge TTS 版本是否支持显式开启词边界。"""
+    edge_tts = _load_edge_tts()
     try:
         p = inspect.signature(edge_tts.Communicate.__init__).parameters
         return "WordBoundary" if "boundary" in p else "n/a"
@@ -201,6 +213,7 @@ async def synth(text, out_path, voice, rate, volume=DEFAULT_VOLUME, pitch=DEFAUL
         timeout = VOLCANO_TIMEOUT if timeout is None else timeout
         retries = VOLCANO_RETRIES if retries is None else retries
     else:
+        edge_tts = _load_edge_tts()
         spoken = sanitize_for_tts(text)
         timeout = DEFAULT_TIMEOUT if timeout is None else timeout
         retries = DEFAULT_RETRIES if retries is None else retries
@@ -324,6 +337,7 @@ def _result(text, spoken, out_path, voice, rate, bounds, dur, head_cut, trimmed)
 
 
 async def run(args) -> int:
+    """按所选引擎合成项目配音并生成清单。"""
     proj = os.path.abspath(args.project)
     pj = json.load(open(os.path.join(proj, "project.json"), encoding="utf-8"))
     narration = json.load(open(os.path.join(proj, "narration.json"), encoding="utf-8"))
@@ -344,6 +358,11 @@ async def run(args) -> int:
             args.voice or pj.get("voice") or "", tts_volcano.DEFAULT_VOICE)
         rate = args.rate or pj.get("rate") or 0
     else:
+        try:
+            edge_tts = _load_edge_tts()
+        except RuntimeError as exc:
+            print(f"✗ {exc}", file=sys.stderr)
+            return 1
         voice = args.voice or pj.get("voice") or DEFAULT_VOICE_ZH
         rate = args.rate or pj.get("rate") or DEFAULT_RATE
 

@@ -46,6 +46,8 @@
 
 ## 2. 三步配置
 
+`tts.env` 提供火山鉴权凭据，项目的 `provider` 字段或命令行 `--provider volcano` 决定使用哪个引擎。普通环境安装会准备公共依赖。只有选用 Edge 配音时，才需用 `setup_env.py --install --provider edge` 安装其 Python 包。
+
 ```bash
 # ① 确认使用火山引擎，准备凭据模板
 python <skill>/scripts/tts_setup.py --project . --provider volcano
