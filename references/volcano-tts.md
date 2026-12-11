@@ -26,7 +26,7 @@
                openspeech.bytedance.com
 ```
 
-- **agent 侧**：只调用 `scripts/tts_volcano.py`（或 `tts_build.py --provider volcano`）。
+- **agent 侧**：用 `tts_setup.py` 配置并核对已确认的音色，再用 `tts_build.py --provider volcano` 合成。
   不需要 `cat` / `grep` / 读 `tts.env` —— 接口包会自己读。
   想确认密钥状态时跑 `tts_setup.py --status`，它输出的是**脱敏摘要**。
 - **密钥不进输出**：接口包保证不打印、不记录、不回显密钥；异常信息过 `_redact()` 脱敏
@@ -57,8 +57,9 @@ python <skill>/scripts/tts_setup.py --project . --provider volcano
 #    火山引擎控制台 → 语音技术 → API Key 管理
 #    https://console.volcengine.com/speech/new/setting/apikeys
 
-# ③ 回来测连接 + 选音色
+# ③ 选择音色后再测试连接
 python <skill>/scripts/tts_setup.py --project . --provider volcano --list-voices
+# 用户选好后，将引擎和音色 ID 记入 consent.json 的 voice
 python <skill>/scripts/tts_setup.py --project . --provider volcano --voice "解说小明 2.0"
 ```
 
@@ -159,7 +160,7 @@ Body:   {user:{uid}, req_params:{text, speaker, audio_params:{format,sample_rate
 
 ## 6. 音色
 
-`tts_setup.py --list-voices` 会列内置常用音色（可自定义 ID）。默认 **云舟 2.0**。
+`tts_setup.py --list-voices --provider volcano` 会列内置常用音色，也可指定自定义 ID。
 2.0 音色的 `voice_type` 都以 `_uranus_bigtts` 结尾。
 
 | 音色 | voice_type | 定位 |

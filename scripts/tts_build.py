@@ -7,10 +7,10 @@ tts_build.py —— html-explainer 的配音与时间轴数据源。
 （优先级从左到右）。**跑之前先问用户用哪个**（SKILL.md 确认点 3）：
 
   edge    默认。edge-tts 云端合成，免费、免密钥、有词级边界。
-          VOICE 默认 zh-CN-YunxiNeural（云希）。
+          常用音色 zh-CN-YunxiNeural（云希）。
   volcano 火山引擎（豆包）语音合成 2.0。音质更好，**需要 API Key**。
           密钥由 scripts/tts_volcano.py 从 tts.env 读取 —— 本文件从不接触密钥值。
-          音色默认 zh_male_m191_uranus_bigtts（云舟 2.0）。
+          常用音色 zh_male_m191_uranus_bigtts（云舟 2.0）。
           设置向导：python <skill>/scripts/tts_setup.py --project .
   ★ 两个引擎产出的 manifest 结构完全一致（boundaries 都是「秒 + 原始坐标系」），
     timeline_build.py / subs.py / 渲染器零改动。
@@ -58,10 +58,9 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tts_setup import check_voice_selection, resolve_voice  # noqa: E402
 import tts_volcano  # noqa: E402
 
-DEFAULT_VOICE_ZH = "zh-CN-YunxiNeural"   # 云希，男声
-DEFAULT_VOICE_EN = "en-US-GuyNeural"
 DEFAULT_RATE = "+8%"
 DEFAULT_VOLUME = "+0%"
 DEFAULT_PITCH = "+0Hz"
@@ -351,11 +350,13 @@ async def run(args) -> int:
         print(f"✗ 未知 provider：{provider}（只支持 edge / volcano）", file=sys.stderr)
         return 1
 
+    configured_provider = (pj.get("provider") or provider).strip().lower()
+    configured_voice = pj.get("voice") if configured_provider == provider else ""
+    voice = resolve_voice(provider, args.voice or configured_voice)
+    if not check_voice_selection(proj, provider, voice):
+        return 1
+
     if provider == "volcano":
-        # project.json 里存的是显示名（「解说小明 2.0」），但 speaker 字段只认 ID。
-        # 在入口就解析成 ID，后面日志/清单里也就是可直接复制的真 ID。
-        voice = tts_volcano.resolve_voice_token(
-            args.voice or pj.get("voice") or "", tts_volcano.DEFAULT_VOICE)
         rate = args.rate or pj.get("rate") or 0
     else:
         try:
@@ -363,7 +364,6 @@ async def run(args) -> int:
         except RuntimeError as exc:
             print(f"✗ {exc}", file=sys.stderr)
             return 1
-        voice = args.voice or pj.get("voice") or DEFAULT_VOICE_ZH
         rate = args.rate or pj.get("rate") or DEFAULT_RATE
 
     out_dir = os.path.join(proj, "audio")

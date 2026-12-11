@@ -98,12 +98,41 @@ class ProjectWorkflow(unittest.TestCase):
         write_json(self.project / "project.json", {"provider": "volcano"})
         write_json(self.project / "narration.json", [])
         args = (sys.executable, "-S", SCRIPTS / "tts_build.py", "--project", self.project)
-        self.check_ok(run(*args, "--provider", "volcano"))
+        self.check_ok(run(*args, "--provider", "volcano", "--voice", "zh_male_m191_uranus_bigtts"))
         manifest = self.project / "audio-manifest.json"
         self.assertEqual(json.loads(manifest.read_text(encoding="utf-8"))["provider"], "volcano")
-        edge = run(*args, "--provider", "edge")
+        edge = run(*args, "--provider", "edge", "--voice", "zh-CN-YunxiNeural")
         self.assertNotEqual(edge.returncode, 0)
         self.assertIn("setup_env.py --install --provider edge", edge.stderr)
+
+    def test_new_project_waits_for_voice_confirmation(self):
+        """建项后验证未选、未确认、不匹配及已确认的火山音色。"""
+        self.check_ok(run(sys.executable, SCRIPTS / "new_project.py", self.project, "voice-fixture"))
+        write_json(self.project / "narration.json", [])
+        cfg = json.loads((self.project / "project.json").read_text(encoding="utf-8"))
+        self.assertFalse(cfg.get("voice"))
+        consent_path = self.project / "consent.json"
+        self.assertFalse(json.loads(consent_path.read_text(encoding="utf-8"))["voice"]["choice"])
+        args = (sys.executable, "-S", SCRIPTS / "tts_build.py", "--project", self.project)
+        voice = "zh_male_m191_uranus_bigtts"
+        for options in (("--provider", "volcano"), ("--provider", "volcano", "--voice", voice)):
+            rejected = run(*args, *options)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("NEXT_ACTION=ask_user_voice", rejected.stdout)
+        self.assertFalse((self.project / "audio-manifest.json").is_file())
+
+        choice = {"provider": "volcano", "voice": voice}
+        write_json(consent_path, {"voice": {"choice": choice, "decided_by": "user"}})
+        mismatch = run(sys.executable, SCRIPTS / "tts_setup.py", "--project", self.project,
+                       "--provider", "edge", "--voice", "zh-CN-YunxiNeural")
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("NEXT_ACTION=ask_user_voice", mismatch.stdout)
+        mismatch = run(*args, "--provider", "volcano", "--voice", "unconfirmed-voice")
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("NEXT_ACTION=ask_user_voice", mismatch.stdout)
+        self.check_ok(run(*args, "--provider", "volcano", "--voice", voice))
+        manifest = json.loads((self.project / "audio-manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["voice"], voice)
 
     def test_packaging_excludes_local_projects(self):
         """发布包只包含 Skill 交付物，并保留依赖锁。"""

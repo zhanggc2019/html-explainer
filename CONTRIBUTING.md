@@ -37,11 +37,11 @@ node -v && python -V
 python scripts/new_project.py demo demo --topic "人工智能"
 cd demo
 # 填 narration.json、写 frames/*.html、设置 project.json 的 order
+python ../scripts/tts_setup.py      --project . --provider edge
 python ../scripts/tts_build.py      --project .
 python ../scripts/timeline_build.py --project .
 python ../scripts/subs.py           --project .
 python ../scripts/lint_frames.py    --project .
-python ../scripts/gate_check.py --project . --init
 # 将选择写入 consent.json，例如 render_channel.choice 为 png-fast，decided_by 为 user
 node   ../scripts/render_video.mjs  . --preview 30
 ```

@@ -6,7 +6,7 @@
 
 - 围绕用户提供的原文、事实和目标受众写。数据在 `research/调研.md` 记录指标、时间范围、单位、统计主体和一手出处。更新时效性数据后再定稿，旁白、画面和封面沿用同一口径。
 - 解说词使用 `narration.json` 的 `[{ "id": "intro", "text": "第一块|第二块" }]` 格式。每个场景一个稳定 ID，`project.json.order` 指定播放顺序。可用 `chapters: [{ "title": "原理", "startSegment": "mechanism" }]` 加进度节点。
-- 配音设置用 `tts_setup.py --provider <已选引擎> --voice <已选音色>`。项目里已有的设置可先用 `--status` 查询。火山凭据见 [火山 TTS 指南](volcano-tts.md)。用户填好密钥后带上 `--provider volcano` 和已选音色再运行；`--check` 会发送一次实际的合成请求。
+- 在对话里确认引擎和音色，再将选择写入 `consent.json`。候选可用 `tts_setup.py --list-voices --provider <引擎>` 查看。配置时传入 `--provider <已选引擎> --voice <已选音色>`。项目里已有的设置可用 `--status` 查询。火山的 `--check` 会发出一次合成请求，安排在音色确认后。 [火山 TTS 指南](volcano-tts.md)
 - 如果实际时长偏离目标，优先删减或扩展解说词。修改后重新运行配音、时间轴和字幕，配音缓存会复用原样保留的段落。
 
 ## 分镜与场景
@@ -30,10 +30,14 @@
 | `--phase scenes` | `theme`、`style`、`form`、`voice`、`duration_sec`、`cover` |
 | `--phase render` | `render_channel` |
 
-场景开工前只检查第一组。打样、终稿、补渲和重新合成采用第二组，渲染器自动检验并使用记录中的通道。用户授权 Agent 选择时，也记下实际选用的通道。样例记录如下。
+配音时，配置和合成脚本会检查已记录的引擎与音色是否匹配。场景开工前用 `--phase scenes` 检查制作选项，视频渲染时用 `--phase render` 检查通道。记录用户确认或明确授权后实际采用的选项。
 
 ```json
 {
+  "voice": {
+    "choice": { "provider": "volcano", "voice": "zh_male_m191_uranus_bigtts" },
+    "decided_by": "user"
+  },
   "render_channel": { "choice": "png-fast", "decided_by": "user" }
 }
 ```

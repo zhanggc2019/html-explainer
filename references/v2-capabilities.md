@@ -115,6 +115,7 @@ SKILL=<skill 根目录>
 "$PY" $SKILL/scripts/new_project.py .scratch/demo demo --topic "创新药"
 
 # 1) 配音 → 时间轴 → 字幕
+"$PY" $SKILL/scripts/tts_setup.py      --project .scratch/demo --provider edge
 "$PY" $SKILL/scripts/tts_build.py      --project .scratch/demo --provider edge
 "$PY" $SKILL/scripts/timeline_build.py --project .scratch/demo
 "$PY" $SKILL/scripts/subs.py           --project .scratch/demo
@@ -125,9 +126,7 @@ SKILL=<skill 根目录>
 
 # 3) （按 style-plan.json 写 frames/*.html，见 references/style-director.md）
 
-# 4) 使用 --init 建记录，填入已确认的 render_channel
-"$PY" $SKILL/scripts/gate_check.py --project .scratch/demo --init
-# 编辑 consent.json 后再校验
+# 4) 在建项生成的 consent.json 中填入已确认的 render_channel
 "$PY" $SKILL/scripts/gate_check.py --project .scratch/demo --phase render
 
 # 5) ★ 渲染：可选档位 + 通道。先 draft 看节奏，定稿用 balanced / final

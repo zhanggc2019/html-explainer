@@ -10,6 +10,7 @@ new_project.py —— 建项目脚手架（复制模板、生成配置与主题�
 产出结构：
   <dir>/
     project.json      全片配置（order = 场景顺序，写完解说词后填）
+    consent.json      待填写的用户选择
     narration.json    解说词（[{id, text}]，text 用 | 切字幕块）
     theme.css         主题配色（--topic/--preset 决定，后续可换）
     assets/gsap.min.js
@@ -22,8 +23,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import shutil
 import sys
+
+from gate_check import initialize
 
 SKILL_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -60,14 +64,14 @@ def main() -> int:
         "order": [],               # 写完 narration.json 后把 id 按顺序填进来
         "theme": "violet",
         "progress": True,
-        # 配音引擎：edge = 免费免密钥；volcano = 火山引擎语音合成 2.0（需 tts.env）。
-        # ★ 建项目后先问用户用哪个 —— python <skill>/scripts/tts_setup.py --project .
-        "provider": "edge",
-        "voice": "zh-CN-YunxiNeural" if args.lang == "zh" else "en-US-GuyNeural",
+        # 用户确定引擎与音色后，由 tts_setup.py 写入。
+        "provider": "",
+        "voice": "",
         "rate": "+8%",
     }
     json.dump(pj, open(os.path.join(proj, "project.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
+    initialize(Path(proj) / "consent.json")
 
     # narration.json 占位（示例含 | 切块写法）
     narration = [
@@ -163,12 +167,13 @@ Logo 收尾、东方柔和有机、VFX 文字光标…），每种含画布/字�
 2. narration.json —— 解说词定稿（`|` 切字幕块，中文每块 ≤16 字）
 3. project.json 的 order 填场景顺序（= narration.json 的 id 顺序）
 4. 分镜 script/storyboard.md —— **每场景先指定用哪个模板风格**
-5. 配音与时间轴：
+5. 在对话中确认引擎与音色，记入 consent.json 后，再生成配音与时间轴：
+   python <skill>/scripts/tts_setup.py --project . --provider <引擎> --voice <音色ID>
    python <skill>/scripts/tts_build.py --project .
    python <skill>/scripts/timeline_build.py --project .
    python <skill>/scripts/subs.py --project .
 6. 每个场景一个 frames/<id>.html（改编挑中的模板，或从 _template.html 复制；节拍用 B()）
-7. 确认通道：用 gate_check.py --project . --init 生成确认模板，填入用户已选的 render_channel
+7. 确认通道：在 consent.json 中填入用户已选的 render_channel
 8. 渲染：node <skill>/scripts/render_video.mjs . [--preview 30]
 9. QC：python <skill>/scripts/qc_check.py --project .
 

@@ -1,15 +1,13 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-tts_setup.py —— 配音方案设置向导（选 TTS 引擎 → 配密钥 → 测连接 → 选音色）。
+tts_setup.py —— 配置配音引擎和音色，再验证连接。
 
-【它在流程里的位置】SKILL.md 的「确认点 3」要求先问用户用哪个 TTS。
-本脚本把那次对话落成可复现的三步，并保证**密钥永不经过对话窗口**：
+【它在流程里的位置】SKILL.md 要求在试音和合成前记录用户选定的引擎与音色。
 
   ① 选方案   edge-tts（免费、免密钥、开箱可用） / 火山引擎语音合成 2.0（音质更好，需 API Key）
   ② 配密钥   选火山但缺 tts.env → 生成带注释的空模板 → 打印指引 → 退出（NEXT_ACTION=fill_env）
-            用户填好回来说一声 → 重跑本脚本（或 --check）→ 测连接
-  ③ 选音色   列出内置常用音色（可自定义 ID）→ 写进 project.json
+  ③ 选音色   查询候选并确认音色 → 测连接 → 写入 project.json
 
 【密钥纪律】本脚本**从不打印、不落盘、不回显**密钥值；状态摘要走 tts_volcano.describe_env()
 （内部已脱敏）。也不会因为测连接失败而把密钥打进日志。
@@ -31,8 +29,10 @@ import json
 import os
 import shutil
 import sys
+from tempfile import NamedTemporaryFile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gate_check import confirmed  # noqa: E402
 import tts_volcano  # noqa: E402
 
 ENV_FILENAME = "tts.env"
@@ -95,6 +95,52 @@ def resolve_voice(provider: str, token: str) -> str:
         if name.startswith(token) or token.startswith(name):
             return vid
     return token                                   # 自定义 ID 原样返回
+
+
+def check_voice_selection(project, provider, voice, *, selected_in_terminal=False) -> bool:
+    """校验配音选择，或记录用户刚在交互终端选定的音色。"""
+    if not voice:
+        print(f"请选择音色，可用 tts_setup.py --provider {provider} --list-voices 查询。", file=sys.stderr)
+        print("NEXT_ACTION=ask_user_voice")
+        return False
+
+    path = os.path.join(project, "consent.json")
+    try:
+        with open(path, encoding="utf-8-sig") as file:
+            data = json.load(file)
+        if not isinstance(data, dict):
+            raise ValueError("确认记录应为 JSON 对象")
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        print("无法读取 consent.json，请检查文件格式。", file=sys.stderr)
+        return False
+
+    item = data.get("voice")
+    choice = item["choice"] if confirmed(item) else None
+    if isinstance(choice, dict):
+        choice = choice.get("voice") if choice.get("provider") == provider else None
+    if isinstance(choice, str) and resolve_voice(provider, choice) == voice:
+        return True
+    if selected_in_terminal:
+        data["voice"] = {"choice": {"provider": provider, "voice": voice}, "decided_by": "user"}
+        staged = None
+        try:
+            with NamedTemporaryFile("w", dir=project, encoding="utf-8", delete=False) as file:
+                staged = file.name
+                json.dump(data, file, ensure_ascii=False, indent=2)
+            os.replace(staged, path)
+            return True
+        except OSError as exc:
+            print(f"无法保存 consent.json：{exc}", file=sys.stderr)
+            return False
+        finally:
+            if staged and os.path.exists(staged):
+                os.unlink(staged)
+    print(f"请确认引擎 {provider} 与音色 {voice}，将用户选择记入 consent.json 的 voice。",
+          file=sys.stderr)
+    print("NEXT_ACTION=ask_user_voice")
+    return False
 
 
 def _normalize_rate(provider: str, value) -> object:
@@ -162,7 +208,7 @@ def cmd_status(proj: str, pj: dict) -> int:
     else:
         rate_shown = str(rate)
     print(f"当前方案：{provider}")
-    print(f"当前音色：{pj.get('voice') or '(未设置，将用默认)'}")
+    print(f"当前音色：{pj.get('voice') or '(待选择)'}")
     print(f"当前语速：{rate_shown}")
     if provider == "volcano":
         st = tts_volcano.describe_env(proj)
@@ -262,6 +308,7 @@ def run(args) -> int:
 
     # ---- ③ 选音色 ----
     name_or_id = args.voice or ""
+    selected_in_terminal = False
     if not name_or_id:
         if not sys.stdin.isatty():
             print(f"请选择音色后传入 --voice；可用 --provider {provider} --list-voices 查看候选。")
@@ -270,6 +317,7 @@ def run(args) -> int:
         else:
             print_voices(provider)
             name_or_id = input("音色（填序号 / 名称 / 直接给 ID，回车用当前音色或语言默认）：").strip()
+            selected_in_terminal = True
             if not name_or_id and pj.get("provider") == provider:
                 name_or_id = pj.get("voice") or ""
 
@@ -278,6 +326,8 @@ def run(args) -> int:
         EDGE_DEFAULT_EN if lang.startswith("en") else EDGE_DEFAULT_ZH
     )
     voice = resolve_voice(provider, name_or_id) or default_voice
+    if not check_voice_selection(proj, provider, voice, selected_in_terminal=selected_in_terminal):
+        return 1
     if provider == "volcano" and cmd_check(proj, provider, voice):
         return 1
 
@@ -320,7 +370,13 @@ def main() -> int:
         print_voices(provider)
         return 0
     if args.check:
-        return cmd_check(proj, provider, resolve_voice(provider, args.voice))
+        configured_voice = pj.get("voice") if pj.get("provider") == provider else ""
+        voice = resolve_voice(provider, args.voice or configured_voice)
+        if provider == "volcano":
+            voice = voice or tts_volcano.DEFAULT_VOICE
+            if not check_voice_selection(proj, provider, voice):
+                return 1
+        return cmd_check(proj, provider, voice)
     try:
         return run(args)
     except EOFError:
